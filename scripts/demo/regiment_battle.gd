@@ -1476,6 +1476,8 @@ func _combat_step(dt: float, start:=0, count:=-1) -> void:
 			u.combat_time=elapsed
 		u.heal_flash=maxf(0,u.heal_flash-dt)
 		u.suppression=maxf(0,u.suppression-dt*0.1)
+		# 指挥 AI 的战力统计搭这趟已经在跑的分帧车，不另开一次全量遍历。
+		command_ai.accumulate(u)
 		if u.get("possessed",false): continue
 		if u.kind in LOGISTICS:
 			_service_unit(u)
