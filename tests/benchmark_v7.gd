@@ -7,7 +7,7 @@ func _ready() -> void:
 	await get_tree().create_timer(3).timeout
 	print("V7 BENCHMARK device=",RenderingServer.get_video_adapter_name()," units=",b.squads.size()," viewport=",get_viewport().get_visible_rect().size)
 	await sample("paused",8)
-	b.select_company(-1)
+	b.select_all_sectors()
 	var start:=Time.get_ticks_usec()
 	b.issue_order(Vector3(700,0,430),false,-1,-1,true)
 	print("V7 order_ms=",(Time.get_ticks_usec()-start)/1000.0)

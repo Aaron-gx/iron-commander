@@ -42,6 +42,8 @@ var route_confirm: Button
 var route_undo: Button
 var route_cancel: Button
 var resource_status: Label
+var scope_label: Label
+var _scope_text := ""
 var report_panel: PanelContainer
 var report_text: RichTextLabel
 var report_revision:=-1
@@ -110,7 +112,8 @@ func _ready() -> void:
 	var commands:=HFlowContainer.new()
 	commands.add_theme_constant_override("h_separation",5)
 	box.add_child(commands)
-	_button(commands,"全军","Ctrl+A 选择全部我军",func():battle.select_company(-1))
+	_button(commands,"本战区全军","Ctrl+A 只选择当前战区的我军（含车辆）；三军全选见右侧按钮",func():battle.select_company(-1))
+	_button(commands,"三军全选","Shift+Ctrl+A 选择包括车辆在内的所有我军，会跨战区接管",func():battle.select_all_sectors())
 	for i in 5:
 		var index: int=i
 		_company_buttons.append(_button(commands,"中部%d连"%(i+1),"只选择当前战区的连队；Shift追加选择",func():battle.select_company(index,_additive())))
@@ -213,6 +216,12 @@ func _ready() -> void:
 		if index>0: battle.economy.requisition(["apc","tank","attack_plane","supply"][index-1])
 		request.select(0))
 	sector_bar.add_child(request)
+	# 作用域跟着战区按钮走：玩家得先看见"我现在能选到谁"，才不会把没选上当成 bug。
+	scope_label=Label.new()
+	scope_label.add_theme_font_size_override("font_size",16)
+	scope_label.add_theme_color_override("font_color",Color("b9c6d3"))
+	scope_label.add_theme_constant_override("margin_left",18)
+	sector_bar.add_child(scope_label)
 	resource_status=_label("",16)
 	resource_status.position=Vector2(250,184)
 	resource_status.size=Vector2(750,30)
@@ -591,6 +600,13 @@ func refresh() -> void:
 		max_hp += u.max_hp
 		suppression += u.suppression
 	selection.text = "%s · 已选 %d    战力 %d%%    压制 %d%%" % [battle.selection_scope(),battle.selected.size(), int(hp / maxf(1, max_hp) * 100), int(suppression / maxi(1, battle.selected.size()) * 100)]
+	# "能选到谁"要在动手前就看得见，而不是选完才发现少了一半。文字没变就不重设，省掉每
+	# 200ms 一次的控件重排。
+	var scope:="作用域 %s · 全选只圈本战区，框选跨区按住 Alt"%battle.SECTOR_NAMES[battle.active_sector]
+	if battle.selection_scope()=="跨战区编组": scope="作用域 跨战区编组 · 来自三军全选或 Alt 框选"
+	if scope!=_scope_text:
+		_scope_text=scope
+		scope_label.text=scope
 	var states := {}
 	var holding := 0
 	for id in battle.selected:
@@ -733,8 +749,8 @@ func _input(event: InputEvent) -> void:
 func _show_briefing() -> void:
 	var dialog := AcceptDialog.new()
 	dialog.title = "河谷夺旗战 · 作战简报"
-	dialog.dialog_text = "双方各1266个单位：1200名步兵、66件装备，分布于北、中、南三个战区。\n12处据点：粮食恢复、弹药补充、零件维修、燃料补给；控制军事基地后可用库存征调装备。争夺期间停止产出。\n\n胜利：步兵在指挥旗165米圈内，清除争夺守军后连续控制30秒。中断会重新计时；击溃守军不会提前结束。\n\n默认推进并还击：保持指定目标，受袭时短暂停步反击再继续。姿态自动调整。炮兵停车展开后射击。右键敌人则前往射击位置。\n\n左侧预置迫击炮、重迫击炮、精确射手和医疗分队；兵种菜单显示数量。Shift/Ctrl或多选开关组合编组。全军按钮选择包括车辆在内的所有我军。\n每个编组、排和班均可独立休整或恢复，不受当前全军选择影响。休整、治疗、行军和伤员数持续更新。\n\n航空与工事：选支援后，移动鼠标查看作用圈和十字落点，左键确认。已确认位置保留标记，右下角战术范围开关控制这些显示。\n\n医疗兵治疗150米内脱离伤害5秒的休整伤员，阵亡不可复活。南桥提供休整补给，观察哨提供炮兵观察。\n\nWASD平移、QE升降、中键环视、滚轮缩放、P键暂停，接管步兵时空格跳跃、C蹲伏、R换弹。飞机鼠标只瞄准，A/D转向、W/S油门、Q/E升降，自动保持安全高度。平板隔离镜头输入。\n本关参考现代合成部队分工进行缩编，不对应某国真实完整编制。"
-	dialog.dialog_text+="\n\n战区指挥：先选中部、北部或南部，再用底部连队及左侧排班按钮；按钮显示当前战区。只有全军和主动多选会跨区。\n各班按独立阵位展开，班长协调快慢、阵亡后由存活队员接替。桥梁等狭窄地带缩成纵列，过桥后恢复阵位。占点只派一个突击班进入，其余外围警戒。东侧纵深司令部由预备排守卫。\n右侧战报记录命令、据点争夺与得失、队长接替及每5秒交战汇总，可滚动查阅或收起。"
+	dialog.dialog_text = "双方各1266个单位：1200名步兵、66件装备，分布于北、中、南三个战区。\n12处据点：粮食恢复、弹药补充、零件维修、燃料补给；控制军事基地后可用库存征调装备。争夺期间停止产出。\n\n胜利：步兵在指挥旗165米圈内，清除争夺守军后连续控制30秒。中断会重新计时；击溃守军不会提前结束。\n\n默认推进并还击：保持指定目标，受袭时短暂停步反击再继续。姿态自动调整。炮兵停车展开后射击。右键敌人则前往射击位置。\n\n左侧预置迫击炮、重迫击炮、精确射手和医疗分队；兵种菜单显示数量。Shift/Ctrl或多选开关组合编组。本战区全军按钮与 Ctrl+A 选择当前战区含车辆在内的所有我军，三军全选才跨区。\n每个编组、排和班均可独立休整或恢复，不受当前全军选择影响。休整、治疗、行军和伤员数持续更新。\n\n航空与工事：选支援后，移动鼠标查看作用圈和十字落点，左键确认。已确认位置保留标记，右下角战术范围开关控制这些显示。\n\n医疗兵治疗150米内脱离伤害5秒的休整伤员，阵亡不可复活。南桥提供休整补给，观察哨提供炮兵观察。\n\nWASD平移、QE升降、中键环视、滚轮缩放、P键暂停，接管步兵时空格跳跃、C蹲伏、R换弹。飞机鼠标只瞄准，A/D转向、W/S油门、Q/E升降，自动保持安全高度。平板隔离镜头输入。\n本关参考现代合成部队分工进行缩编，不对应某国真实完整编制。"
+	dialog.dialog_text+="\n\n战区指挥：先选中部、北部或南部，再用底部连队及左侧排班按钮；按钮显示当前战区。\"本战区全军\"与 Ctrl+A 只圈当前战区，三军全选（按钮或 Shift+Ctrl+A）才跨区；框选同样限定在当前战区，按住 Alt 拖动才放开。顶栏\"作用域\"随时显示当前能选到谁。\n各班按独立阵位展开，班长协调快慢、阵亡后由存活队员接替。桥梁等狭窄地带缩成纵列，过桥后恢复阵位。占点只派一个突击班进入，其余外围警戒。东侧纵深司令部由预备排守卫。\n右侧战报记录命令、据点争夺与得失、队长接替及每5秒交战汇总，可滚动查阅或收起。"
 	dialog.dialog_text+="\n\n通行规则：主河只有 7 座桥能通过，桥面是唯一允许徒步穿越主河的地点；东、西两侧各有一条支流，每条 4 处桥渡口，其余河段一律过不去。建筑、雷区与已完工事会封住周边，桥墩本身不阻挡桥面。地图边缘山体与坡度超过 1.5 的陡岸不可攀登。布雷、炸毁建筑或修筑工事都会即时改道。\n路线规划：左键连续落点、右键或回车确认、退格撤销上一个路标、Esc 取消。某一段走不通时其余路标仍然保留，提示会指出第几段、卡在哪种阻挡、距起点多少米；只需撤销那一个路标重落，不必从头再来。"
 	dialog.min_size = Vector2i(700, 600)
 	add_child(dialog)

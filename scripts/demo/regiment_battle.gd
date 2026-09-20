@@ -1815,8 +1815,27 @@ func select_company(company: int,append:=false) -> void:
 	if not append: selected.clear()
 	for id in squads.size():
 		var u: Dictionary = squads[id]
-		if u.alive and u.allied and (company < 0 or (u.company == company and u.get("sector",0)==active_sector)) and not selected.has(id): selected.append(id)
+		if not u.alive or not u.allied or u.get("sector",0)!=active_sector: continue
+		if company >= 0 and u.company != company: continue
+		if not selected.has(id): selected.append(id)
 	_refresh_selection()
+
+
+# "全军"以前写成 company<0 短路，把三个战区一起圈进来，玩家想指挥中部却把
+# 北、南的空档全抢走。三军全选是另一个显式动作。
+func select_all_sectors(append:=false) -> void:
+	if not append: selected.clear()
+	for id in squads.size():
+		var u: Dictionary = squads[id]
+		if u.alive and u.allied and not selected.has(id): selected.append(id)
+	_refresh_selection()
+
+
+# 编制时 sector 是生成循环的下标，征调与据点这些后来才落地的对象只能按坐标归带。
+func sector_of_z(z: float) -> int:
+	if z <= -1650.0: return 1
+	if z >= 1200.0: return 2
+	return 0
 
 
 func select_sector(sector: int) -> void:
@@ -1996,7 +2015,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_H: stop_selected()
 			KEY_R: retreat_selected()
 			KEY_A:
-				if event.ctrl_pressed: select_company(-1)
+				if event.ctrl_pressed:
+					# Ctrl+A 只圈本战区，Shift+Ctrl+A 才三军全选。
+					if event.shift_pressed: select_all_sectors()
+					else: select_company(-1)
 
 
 func _pick_unit(screen: Vector2,allied: bool) -> int:
@@ -2037,9 +2059,11 @@ func _select_screen(screen: Vector2, append: bool) -> void:
 			else: selected.append(id)
 	else:
 		var rect := Rect2(_drag_start, screen - _drag_start).abs()
+		# 框选默认限制在当前战区，否则拉一个大框就把另外两个战区一并抓走。按住 Alt 才放开。
+		var across := Input.is_key_pressed(KEY_ALT)
 		for id in squads.size():
 			var u: Dictionary = squads[id]
-			if u.allied and u.alive and not selected.has(id) and not camera.is_position_behind(u.node.position) and rect.has_point(camera.unproject_position(u.node.position)):
+			if u.allied and u.alive and not selected.has(id) and (across or u.get("sector",0)==active_sector) and not camera.is_position_behind(u.node.position) and rect.has_point(camera.unproject_position(u.node.position)):
 				selected.append(id)
 	_refresh_selection()
 

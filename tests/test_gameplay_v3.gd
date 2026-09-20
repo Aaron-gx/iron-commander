@@ -18,7 +18,7 @@ func _ready() -> void:
  await get_tree().process_frame
  check(b.force_stats(true).infantry==400,"400 independent allied infantry")
  check(b.force_stats(false).alive==365,"enemy count retained")
- b.select_company(-1)
+ b.select_all_sectors()
  check(b.selected.size()==421,"select all includes 400 people and 21 equipment")
  b.select_kind("artillery")
  check(b.selected.size()>20,"artillery filter combines remote fire units")

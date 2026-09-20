@@ -85,6 +85,9 @@ func requisition(kind: String) -> bool:
 	var p: Vector3=base.pos+Vector3(-180,0,-230)
 	if kind!="attack_plane": p=battle._capture_destination(base.pos,base.pos+Vector3(-180,0,130))
 	battle._spawn_individual(p,true,kind,5,3,-1,0)
+	# 征调的新单位以前没有 sector 键，get("sector",0) 一律读成"中部"，可它实际落在
+	# 北部机场（z≈-2470）——于是北部选择集永远圈不到自己刚买的车。
+	battle.squads.back().sector=battle.sector_of_z(p.z)
 	battle.allied_initial+=1
 	battle.soldier_lod.multimesh.instance_count=battle.squads.size()
 	battle._rebuild_unit_bins()

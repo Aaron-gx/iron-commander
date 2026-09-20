@@ -114,7 +114,7 @@ func _ready() -> void:
   b.possession.leave()
   b.paused=false
  b.paused=true
- b.select_company(-1)
+ b.select_all_sectors()
  var camera: Camera3D=b.get_node("BattlefieldCamera")
  camera.position=Vector3(-1600,620,1600)
  camera.look_at(Vector3(-1400,250,300))

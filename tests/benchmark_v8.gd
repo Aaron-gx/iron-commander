@@ -5,7 +5,7 @@ func _ready() -> void:
 	b.paused=true
 	await get_tree().create_timer(2).timeout
 	await sample("paused_2532",5)
-	b.select_company(-1)
+	b.select_all_sectors()
 	var started:=Time.get_ticks_usec()
 	# Issue local sector orders so the expanded armies use the expanded map.
 	for sector in 3:

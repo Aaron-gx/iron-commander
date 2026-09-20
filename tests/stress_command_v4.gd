@@ -3,7 +3,7 @@ func _ready() -> void:
 	var b: Node3D=load("res://scenes/demo/grand_battlefield_3d.tscn").instantiate()
 	add_child(b)
 	b.set_process(false)
-	b.select_company(-1)
+	b.select_all_sectors()
 	b.issue_order(Vector3(550,0,430))
 	b.arm_support("bomber")
 	b.execute_support(Vector3(550,0,430))

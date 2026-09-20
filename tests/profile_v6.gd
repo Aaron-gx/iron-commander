@@ -19,7 +19,7 @@ func _ready() -> void:
 	b.set_process(false)
 	b.paused=true
 	await sample("paused")
-	b.select_company(-1)
+	b.select_all_sectors()
 	var start:=Time.get_ticks_msec()
 	b.issue_order(Vector3(700,0,430))
 	print("ORDER_MS ",Time.get_ticks_msec()-start)

@@ -32,7 +32,7 @@ func _ready() -> void:
 	await get_tree().create_timer(3).timeout
 	print("BENCHMARK device=",RenderingServer.get_video_adapter_name()," window=",get_window().size," viewport=",get_viewport().get_visible_rect().size," render_scale=",get_viewport().scaling_3d_scale," units=",b.squads.size())
 	await sample("paused",10)
-	b.select_company(-1)
+	b.select_all_sectors()
 	var start:=Time.get_ticks_usec()
 	b.issue_order(Vector3(700,0,430),false,-1,-1,true)
 	print("BENCHMARK order_ms=",(Time.get_ticks_usec()-start)/1000.0," selected=",b.selected.size())

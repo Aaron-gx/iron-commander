@@ -19,7 +19,7 @@ func _ready() -> void:
 	check(b.force_stats(true).infantry==400,"400 infantry retained")
 	check(counts.mortar==38 and counts.mortar_gun==6,"38 mortar specialists and six heavy mortar pieces")
 	check(counts.sniper==23,"marksmen distributed across platoons and specialist section")
-	b.select_company(-1)
+	b.select_all_sectors()
 	var ids: Array=b.selected.duplicate()
 	var starts: Dictionary={}
 	for id in ids: starts[id]=b.squads[id].node.position

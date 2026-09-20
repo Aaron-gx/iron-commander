@@ -77,8 +77,12 @@ func _ready() -> void:
 	check(points.size()>50 and min_spacing(points)>=35.9 and in_range,"direct attack assigns separated firing positions inside each weapon's range")
 	firing_target.node.position=enemy_start
 	b.stop_selected()
-	b.select_company(-1)
+	b.select_all_sectors()
 	check(b.selected.size()==1266,"explicit full-army button remains global")
+	b.select_sector(0)
+	var sector_total: int=b.selected.size()
+	b.select_company(-1)
+	check(b.selected.size()==sector_total and only_sector(0),"sector army button stays inside the active sector")
 	b.select_sector(1)
 	b.select_company(0)
 	b.active_sector=2
@@ -92,6 +96,30 @@ func _ready() -> void:
 	for u in b.squads:
 		if u.get("hq_guard",false) and b._flat_distance(u.node.position,hq.pos)<500: garrison+=1
 	check(garrison==25 and b.allied_initial==b.enemy_initial,"existing reserve platoon and command vehicle guard HQ without increasing enemy strength")
+	# 征调的单位落在北部机场，却没有 sector 键时会被读成"中部"，北部选择圈不到它。
+	# 放在战力平衡检查之后，因为征调本身就会加 allied_initial。
+	var base_site: Dictionary={}
+	for site in b.objectives:
+		if site.get("resource","")=="base" and site.side==1: base_site=site
+	if base_site.is_empty():
+		check(false,"a friendly military base exists for the requisition case")
+	else:
+		b.economy.stock={"food":80.0,"ammo":200.0,"parts":200.0,"fuel":200.0}
+		var fresh_id: int=b.squads.size()
+		b.economy.requisition("tank")
+		var fresh_unit: Dictionary=b.squads[fresh_id]
+		var fresh_sector: int=b.sector_of_z(fresh_unit.node.position.z)
+		check(fresh_unit.get("sector",-1)==fresh_sector,"requisitioned vehicle is tagged with its own theatre")
+		b.select_sector(fresh_sector)
+		check(b.selected.has(fresh_id),"requisitioned vehicle is selectable in its own theatre")
+		b.select_sector(0)
+		check(not b.selected.has(fresh_id),"requisitioned vehicle stays out of other theatres")
+	b.select_sector(0)
+	b._drag_start=Vector2.ZERO
+	b._select_screen(Vector2(4000,4000),false)
+	check(only_sector(0),"box select stays inside the active sector")
+	b.selected.clear()
+	b._refresh_selection()
 	check(not b.navigation.is_point_solid(b.cell_at(hq.pos)),"HQ capture circle is navigable")
 	b.select_sector(0)
 	b.issue_order(hq.pos,false,-1,-1,true)
