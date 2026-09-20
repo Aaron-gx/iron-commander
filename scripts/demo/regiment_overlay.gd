@@ -39,6 +39,7 @@ var roster_page:=0
 var expanded_companies: Dictionary={}
 var leader_labels: Array[Dictionary]=[]
 var route_confirm: Button
+var route_undo: Button
 var route_cancel: Button
 var resource_status: Label
 var report_panel: PanelContainer
@@ -129,7 +130,8 @@ func _ready() -> void:
 	guard_button=_button(commands,"警戒","原地交战",func():battle.stop_selected())
 	_button(commands,"休整治疗","停止作战，等待医疗兵治疗",func():battle.rest_selected())
 	_button(commands,"撤回","返回集结地",func():battle.retreat_selected())
-	_button(commands,"规划路线","连续设置路标",func():battle.begin_route_plan())
+	_button(commands,"规划路线","连续设置路标：左键加点，右键确认，退格撤销，Esc 取消",func():battle.begin_route_plan())
+	route_undo=_button(commands,"撤销路标","去掉最后一个路标并保留其余规划",func():battle.undo_route_point())
 	route_confirm=_button(commands,"确认路线","执行已规划路线",func():battle.commit_route_plan())
 	route_cancel=_button(commands,"取消路线","放弃本次规划",func():battle.cancel_route_plan())
 	_button(commands,"编组列表","折叠 / 展开左侧分队",func():roster_scroll.get_parent().visible=not roster_scroll.get_parent().visible)
@@ -523,8 +525,13 @@ func refresh() -> void:
 	if resource_status:
 		var stock: Dictionary=battle.economy.stock
 		resource_status.text="粮食 %d   弹药 %d   零件 %d   燃料 %d"%[stock.food,stock.ammo,stock.parts,stock.fuel]
-	route_confirm.disabled=not battle.route_planning or battle.planned_points.is_empty() or not battle.route_preview_valid
+	var planning=battle.route_planning and not battle.planned_points.is_empty()
+	route_confirm.disabled=not planning
+	route_undo.disabled=not planning
 	route_cancel.disabled=not battle.route_planning
+	# 确认按钮直接把断点说清楚，玩家不用点了才知道为什么不能确认。
+	var blocked: int=battle.route_segment_ok.find(false)
+	route_confirm.text="确认路线" if blocked<0 else "先撤销第 %d 段"%(blocked+1)
 	if battle.outcome!="" and not victory_shown: _show_battle_result()
 	if roster!=null and _roster_revision!=battle.groups_revision: _rebuild_roster()
 	if Time.get_ticks_msec()-_last_status_ms>=200:
@@ -652,10 +659,12 @@ func _draw() -> void:
 			valid=true
 		for i in battle.planned_points.size():
 			var point: Vector3=battle.planned_points[i]
-			draw_circle(_map_point(point),4,Color("f5d96b"))
+			var broken: bool=i<battle.route_segment_ok.size() and not battle.route_segment_ok[i]
+			var tint:=Color("ff6b5a") if broken else Color("f5d96b")
+			draw_circle(_map_point(point),4,tint)
 			if not camera.is_position_behind(point):
 				var screen:=camera.unproject_position(point+Vector3.UP*8)
-				draw_circle(screen,7,Color("f5d96b"),false,2)
+				draw_circle(screen,7,tint,false,2)
 				draw_string(font,screen+Vector2(10,-10),str(i+1),HORIZONTAL_ALIGNMENT_LEFT,-1,18)
 	if range_visible and battle.support_target_mode=="": _draw_ranges(camera)
 	if range_visible: _draw_support_preview(camera)
@@ -726,6 +735,7 @@ func _show_briefing() -> void:
 	dialog.title = "河谷夺旗战 · 作战简报"
 	dialog.dialog_text = "双方各1266个单位：1200名步兵、66件装备，分布于北、中、南三个战区。\n12处据点：粮食恢复、弹药补充、零件维修、燃料补给；控制军事基地后可用库存征调装备。争夺期间停止产出。\n\n胜利：步兵在指挥旗165米圈内，清除争夺守军后连续控制30秒。中断会重新计时；击溃守军不会提前结束。\n\n默认推进并还击：保持指定目标，受袭时短暂停步反击再继续。姿态自动调整。炮兵停车展开后射击。右键敌人则前往射击位置。\n\n左侧预置迫击炮、重迫击炮、精确射手和医疗分队；兵种菜单显示数量。Shift/Ctrl或多选开关组合编组。全军按钮选择包括车辆在内的所有我军。\n每个编组、排和班均可独立休整或恢复，不受当前全军选择影响。休整、治疗、行军和伤员数持续更新。\n\n航空与工事：选支援后，移动鼠标查看作用圈和十字落点，左键确认。已确认位置保留标记，右下角战术范围开关控制这些显示。\n\n医疗兵治疗150米内脱离伤害5秒的休整伤员，阵亡不可复活。南桥提供休整补给，观察哨提供炮兵观察。\n\nWASD平移、QE升降、中键环视、滚轮缩放、P键暂停，接管步兵时空格跳跃、C蹲伏、R换弹。飞机鼠标只瞄准，A/D转向、W/S油门、Q/E升降，自动保持安全高度。平板隔离镜头输入。\n本关参考现代合成部队分工进行缩编，不对应某国真实完整编制。"
 	dialog.dialog_text+="\n\n战区指挥：先选中部、北部或南部，再用底部连队及左侧排班按钮；按钮显示当前战区。只有全军和主动多选会跨区。\n各班按独立阵位展开，班长协调快慢、阵亡后由存活队员接替。桥梁等狭窄地带缩成纵列，过桥后恢复阵位。占点只派一个突击班进入，其余外围警戒。东侧纵深司令部由预备排守卫。\n右侧战报记录命令、据点争夺与得失、队长接替及每5秒交战汇总，可滚动查阅或收起。"
+	dialog.dialog_text+="\n\n通行规则：主河只有 7 座桥能通过，桥面是唯一允许徒步穿越主河的地点；东、西两侧各有一条支流，每条 4 处桥渡口，其余河段一律过不去。建筑、雷区与已完工事会封住周边，桥墩本身不阻挡桥面。地图边缘山体与坡度超过 1.5 的陡岸不可攀登。布雷、炸毁建筑或修筑工事都会即时改道。\n路线规划：左键连续落点、右键或回车确认、退格撤销上一个路标、Esc 取消。某一段走不通时其余路标仍然保留，提示会指出第几段、卡在哪种阻挡、距起点多少米；只需撤销那一个路标重落，不必从头再来。"
 	dialog.min_size = Vector2i(700, 600)
 	add_child(dialog)
 	dialog.confirmed.connect(func(): dialog.queue_free())

@@ -112,7 +112,9 @@ func coordinate() -> void:
 				u.state="班长整队 · 返回分配阵位"
 
 func _coordinated(u: Dictionary) -> bool:
-	return u.has("formation_goal") and not u.hold and not u.resting and not u.bombard and not u.get("possessed",false) and u.queue.is_empty() and u.state!="无可达路线"
+	# 状态串现在带失败原因后缀（"无可达路线·主河无桥"），精确相等会漏判，
+	# 于是走不通的单位被班长反复拉回阵位、不停重算路线。
+	return u.has("formation_goal") and not u.hold and not u.resting and not u.bombard and not u.get("possessed",false) and u.queue.is_empty() and not u.state.begins_with("无可达路线")
 
 func rebuild_traffic(delta: float) -> void:
 	traffic_time+=delta

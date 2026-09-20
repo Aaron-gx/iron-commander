@@ -11,6 +11,24 @@ const Overlay = preload("res://scripts/demo/regiment_overlay.gd")
 const CELL := 40.0
 const HEADQUARTERS := Vector2(6000, 0)
 const SECTOR_NAMES := ["中部", "北部", "南部"]
+# 导航格为什么走不进去。寻路失败只报"不可达"时玩家只能猜，把这些原因一路带到界面上
+# 才能区分"河没桥""桥头被房子堵了""那是个陡坡"。
+const BLOCK_NONE := 0
+const BLOCK_EDGE := 1
+const BLOCK_WATER := 2
+const BLOCK_TRIBUTARY := 3
+const BLOCK_BUILDING := 4
+const BLOCK_COVER := 5
+const BLOCK_SLOPE := 6
+const BLOCK_TERRAIN := 7
+const BLOCK_TEXT := {
+	BLOCK_EDGE: "越界", BLOCK_WATER: "主河无桥", BLOCK_TRIBUTARY: "支流阻挡",
+	BLOCK_BUILDING: "建筑阻挡", BLOCK_COVER: "工事或雷区阻挡", BLOCK_SLOPE: "陡坡不可攀",
+	BLOCK_TERRAIN: "地形阻挡",
+}
+const ROUTE_MAX_POINTS := 32
+const ROUTE_STALL_SECONDS := 5.0
+const ROUTE_SNAP_NOTICE_METERS := 250.0
 const SPECS := {
 	"attack_plane":{"name":"攻击机","hp":240.0,"speed":420.0,"range":1400.0,"reload":0.067,"damage":35.0},
 	"sniper": {"name":"狙击手","hp":100.0,"speed":58.0,"range":680.0,"reload":3.5,"damage":0.0},
@@ -118,6 +136,7 @@ var route_planning:=false
 var planned_points: Array[Vector3]=[]
 var planned_members: Array[int]=[]
 var _combat_cursor:=0
+var _stall_cursor:=0
 var _intel_cursor:=0
 var _cache_clock:=0.0
 var _structure_bins: Dictionary={}
@@ -125,7 +144,14 @@ var _path_cache: Dictionary={}
 var _selection_lookup: Dictionary={}
 var performance_mode:=true
 var route_preview:=PackedVector3Array()
-var route_preview_valid:=true
+# 逐段记录而不是合并成一个 bool：任何一段失败都会把整条计划永久锁死，
+# 玩家只能取消重来，哪怕只有第 3 个路标点歪了。
+var route_segment_ok: Array[bool]=[]
+var route_segment_reason: Array[String]=[]
+var route_segment_paths: Array[PackedVector3Array]=[]
+var route_segment_starts: Array[Vector3]=[]
+var _cell_block := PackedByteArray()
+var _block_stride := 1
 var frame_costs: Dictionary={}
 var _detail_templates: Dictionary={}
 var _defer_visibility:=false
@@ -618,6 +644,8 @@ func _build_navigation() -> void:
 	navigation.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	navigation.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	navigation.update()
+	_block_stride = navigation.region.size.x
+	_cell_block.resize(navigation.region.size.x * navigation.region.size.y)
 	for p in forest_positions:
 		woods[cell_at(p)] = true
 	for z in navigation.region.size.y:
@@ -636,27 +664,71 @@ func _build_navigation() -> void:
 func _refresh_cell(c: Vector2i) -> void:
 	if not navigation.is_in_boundsv(c): return
 	var p: Vector2 = navigation.get_point_position(c)
-	var blocked := river_block(p.x, p.y)
-	if physical_cover!=null and physical_cover.blocks(Vector3(p.x,surface_height(p.x,p.y),p.y),8): blocked=true
-	for b in _near_structures(Vector3(p.x,0,p.y),80):
-		if not b.destroyed and absf(p.x - b.pos.x) < b.size.x * 0.5 + 24 and absf(p.y - b.pos.z) < b.size.y * 0.5 + 24:
-			blocked = true
+	var code := _water_block_code(p.x, p.y)
+	# 桥面格不再受工事与建筑影响。桥是固定可通行的设施，但引道旁的房子与箱型障碍
+	# 会把桥头格重新判成实心，玩家明明对准桥却过不去。
+	var deck := _on_bridge_deck(p.x, p.y)
+	if code == BLOCK_NONE and not deck:
+		if physical_cover != null and physical_cover.blocks(Vector3(p.x, surface_height(p.x, p.y), p.y), 8):
+			code = BLOCK_COVER
+		for b in _near_structures(Vector3(p.x, 0, p.y), 80):
+			if not b.destroyed and absf(p.x - b.pos.x) < b.size.x * 0.5 + 24 and absf(p.y - b.pos.z) < b.size.y * 0.5 + 24:
+				code = BLOCK_BUILDING
+				break
 	var h := _terrain_height(p.x, p.y)
 	var grade := maxf(absf(h - _terrain_height(p.x + CELL, p.y)), absf(h - _terrain_height(p.x, p.y + CELL))) / CELL
-	navigation.set_point_solid(c, blocked or grade > 1.5)
+	if code == BLOCK_NONE and grade > 1.5: code = BLOCK_SLOPE
+	navigation.set_point_solid(c, code != BLOCK_NONE)
 	navigation.set_point_weight_scale(c, 1.0 + grade * 2.0 + (0.8 if woods.has(c) else 0.0))
+	_cell_block[c.y * _block_stride + c.x] = code
+
+
+# 通行判定仍然只有 river_block 一处真相，这里只负责解释"为什么过不去"。
+func _water_block_code(x: float, z: float) -> int:
+	if not river_block(x, z): return BLOCK_NONE
+	return BLOCK_TRIBUTARY if _tributary_water(x, z) else BLOCK_WATER
+
+
+func _on_bridge_deck(x: float, z: float) -> bool:
+	if absf(x - _river_x(z)) > RIVER_DECK_HALF_X: return false
+	for bz in BRIDGES:
+		if absf(z - bz) <= RIVER_DECK_HALF_Z: return true
+	return false
+
+
+func _block_code_at(c: Vector2i) -> int:
+	if not navigation.is_in_boundsv(c): return BLOCK_EDGE
+	return _cell_block[c.y * _block_stride + c.x]
+
+
+# 搜索半径从 15 格提到 40 格，并按切比雪夫环由内向外扩张，取的是真正的最近可走点。
+# 旧版在开阔地被连片建筑挡死时直接返回 (-1,-1)，route() 静默 return false，玩家毫不知情。
+const OPEN_SEARCH_RADIUS := 40
 
 
 func _nearest_open(c: Vector2i) -> Vector2i:
+	var found: Vector2i = _nearest_open_snap(c)["cell"]
+	return found
+
+
+func _nearest_open_snap(c: Vector2i) -> Dictionary:
 	c.x = clampi(c.x, 0, navigation.region.size.x - 1)
 	c.y = clampi(c.y, 0, navigation.region.size.y - 1)
-	if not navigation.is_point_solid(c): return c
-	for radius in range(1, 16):
+	if not navigation.is_point_solid(c): return {"cell": c, "snap": 0.0}
+	for radius in range(1, OPEN_SEARCH_RADIUS + 1):
+		var best := Vector2i(-1, -1)
+		var best_distance := INF
 		for y in range(-radius, radius + 1):
 			for x in range(-radius, radius + 1):
+				if maxi(absi(x), absi(y)) != radius: continue
 				var test := c + Vector2i(x, y)
-				if navigation.is_in_boundsv(test) and not navigation.is_point_solid(test): return test
-	return Vector2i(-1, -1)
+				if not navigation.is_in_boundsv(test) or navigation.is_point_solid(test): continue
+				var distance := float(Vector2(x, y).length())
+				if distance < best_distance:
+					best_distance = distance
+					best = test
+		if best.x >= 0: return {"cell": best, "snap": best_distance * CELL}
+	return {"cell": Vector2i(-1, -1), "snap": INF}
 
 
 func route(u: Dictionary,destination: Vector3) -> bool:
@@ -665,9 +737,25 @@ func route(u: Dictionary,destination: Vector3) -> bool:
 		u.waypoint=0
 		return true
 	u.erase("pending_route")
-	var start:=_nearest_open(cell_at(u.node.position))
-	var end:=_nearest_open(cell_at(destination))
-	if start.x<0 or end.x<0: return false
+	u.route_reason=""
+	var start_info:=_nearest_open_snap(cell_at(u.node.position))
+	var end_info:=_nearest_open_snap(cell_at(destination))
+	var start: Vector2i=start_info["cell"]
+	var end: Vector2i=end_info["cell"]
+	if start.x<0:
+		u.route_reason="出发点被围死"
+		return false
+	if end.x<0:
+		u.route_reason="目标位于连续实心区内"
+		return false
+	# 点在主河里就不做吸附：吸附会把部队悄悄送到对岸甚至下游的桥上，玩家完全看不出为什么。
+	# 只允许吸附半格内的浅沿，真正落到河心的点必须明确拒绝并说清"只有桥能过"。
+	var dest_water:=_water_block_code(destination.x,destination.z)
+	if dest_water!=BLOCK_NONE and float(end_info["snap"])>CELL:
+		u.route_reason=str(BLOCK_TEXT[dest_water])
+		return false
+	if float(end_info["snap"])>ROUTE_SNAP_NOTICE_METERS:
+		notice="目标点不可通行，已修正到 %dm 外的可走点"%int(end_info["snap"])
 	var endpoint:=Vector3(destination.x,surface_height(destination.x,destination.z),destination.z)
 	if end!=cell_at(destination):
 		var open: Vector2=navigation.get_point_position(end)
@@ -683,7 +771,9 @@ func route(u: Dictionary,destination: Vector3) -> bool:
 			points=navigation.get_point_path(start,end)
 			if _path_cache.size()>2048: _path_cache.clear()
 			_path_cache[cache_key]=points
-		if points.is_empty(): return false
+		if points.is_empty():
+			u.route_reason=_destination_reason(destination)
+			return false
 		var raw:=PackedVector3Array()
 		for p in points: raw.append(Vector3(p.x,surface_height(p.x,p.y),p.y))
 		raw.append(endpoint)
@@ -716,14 +806,40 @@ func route(u: Dictionary,destination: Vector3) -> bool:
 	return true
 
 
+# 失败原因直接进状态串，玩家不必去点日志就知道是谁走不过去、为什么走不过去。
+func _route_state(u: Dictionary, ok: bool) -> String:
+	if ok: return "移动"
+	var reason: String = u.get("route_reason", "")
+	return "无可达路线" if reason == "" else "无可达路线·" + reason
+
+
 func clear_walk_segment(a: Vector3,b: Vector3) -> bool:
 	var steps:=maxi(1,ceili(Vector2(a.x-b.x,a.z-b.z).length()/8.0))
 	for i in range(1,steps+1):
-		var p:=a.lerp(b,float(i)/steps)
-		var c:=cell_at(p)
-		if not navigation.is_in_boundsv(c) or navigation.is_point_solid(c): return false
-		if river_block(p.x,p.z): return false
+		if _point_block_code(a.lerp(b,float(i)/steps))!=BLOCK_NONE: return false
 	return true
+
+
+# 只给诊断用：返回首个失败点的距离与原因。寻路本身走 clear_walk_segment，
+# 这条路径分配字典无所谓，玩家看到"为什么过不去"才是目的。
+func walk_segment_probe(a: Vector3,b: Vector3) -> Dictionary:
+	var length:=Vector2(a.x-b.x,a.z-b.z).length()
+	var steps:=maxi(1,ceili(length/8.0))
+	for i in range(1,steps+1):
+		var code:=_point_block_code(a.lerp(b,float(i)/steps))
+		if code!=BLOCK_NONE:
+			return {"ok":false,"reason":BLOCK_TEXT.get(code,"地形阻挡"),"blocked_at":length*float(i)/steps}
+	return {"ok":true,"reason":"","blocked_at":0.0}
+
+
+func _point_block_code(p: Vector3) -> int:
+	var code:=_water_block_code(p.x,p.z)
+	if code!=BLOCK_NONE: return code
+	var c:=cell_at(p)
+	if not navigation.is_in_boundsv(c): return BLOCK_EDGE
+	if not navigation.is_point_solid(c): return BLOCK_NONE
+	code=_block_code_at(c)
+	return BLOCK_TERRAIN if code==BLOCK_NONE else code
 
 
 func direct_clear(a: Vector3,b: Vector3,radius: float) -> bool:
@@ -752,8 +868,22 @@ func _request_route(u: Dictionary,goal: Vector3) -> void:
 	u.pending_route=route_serial
 	u.path=PackedVector3Array()
 	u.waypoint=0
+	u.route_requested_at=elapsed
 	u.state="路线准备中"
 	pending_routes.append({"unit":u,"goal":goal,"token":route_serial})
+
+
+# 异步路线队列有反压，请求可能被丢弃或过期，单位会永远停在"路线准备中"假死。
+# 这里做超时兜底，扫描本身用游标摊薄，不每帧全量遍历 2500 个单位。
+func _sweep_stalled_routes() -> void:
+	if squads.is_empty(): return
+	var count:=mini(640,squads.size())
+	for i in range(count):
+		var u: Dictionary=squads[(_stall_cursor+i)%squads.size()]
+		if not u.alive or u.state!="路线准备中": continue
+		if u.has("pending_route"): continue
+		if elapsed-float(u.get("route_requested_at",0.0))>ROUTE_STALL_SECONDS: u.state="待命"
+	_stall_cursor=(_stall_cursor+count)%squads.size()
 
 
 func _drain_routes() -> void:
@@ -764,7 +894,7 @@ func _drain_routes() -> void:
 		var u: Dictionary=request.unit
 		if not u.alive or u.get("pending_route",-1)!=request.token: continue
 		var ok:=route(u,request.goal)
-		u.state="移动" if ok else "无可达路线"
+		u.state=_route_state(u,ok)
 		completed+=1
 		if Time.get_ticks_usec()-start>1800: break
 
@@ -776,29 +906,90 @@ func begin_route_plan() -> void:
 	route_planning=true
 	planned_points.clear()
 	route_preview.clear()
-	route_preview_valid=true
+	_reset_route_segments()
 	planned_members.assign(selected)
-	notice="路线规划中"
+	notice="路线规划中 · 左键加路标，右键确认，退格撤销，Esc 取消"
+
+
+func _reset_route_segments() -> void:
+	route_segment_ok.clear()
+	route_segment_reason.clear()
+	route_segment_paths.clear()
+	route_segment_starts.clear()
 
 
 func add_route_point(point: Vector3) -> void:
-	if planned_points.size()>=32: return
+	if planned_points.size()>=ROUTE_MAX_POINTS:
+		notice="路标已达 %d 个上限"%ROUTE_MAX_POINTS
+		return
 	var start: Vector3=squads[planned_members[0]].node.position if planned_points.is_empty() else planned_points[-1]
-	var probe: Dictionary={"node":Node3D.new()}
+	# probe 只是承载 path 的壳，route() 会读 kind 并写 path，缺键在 Dictionary 上会直接报错。
+	var probe: Dictionary={"node":Node3D.new(),"kind":"rifle"}
 	probe.node.position=start
 	var valid:=route(probe,point)
-	if valid:
-		if route_preview.is_empty(): route_preview.append(start)
-		route_preview.append_array(probe.path)
+	var reason: String=probe.get("route_reason","")
+	var blocked_at:=-1.0
+	if not valid:
+		if reason=="":
+			var segment: Dictionary=walk_segment_probe(start,point)
+			reason=str(segment.get("reason","路线断开"))
+			blocked_at=float(segment.get("blocked_at",0.0))
 	probe.node.free()
-	route_preview_valid=route_preview_valid and valid
+	route_segment_starts.append(start)
+	route_segment_ok.append(valid)
+	route_segment_reason.append("" if valid else reason)
+	route_segment_paths.append(probe.path if valid else PackedVector3Array())
 	planned_points.append(point)
-	notice="已规划 %d 个路标"%planned_points.size() if route_preview_valid else "路线不可达，请取消后重新规划"
+	_rebuild_route_preview()
+	if valid:
+		notice="已规划 %d 个路标"%planned_points.size()
+	elif blocked_at>=0.0:
+		notice="第 %d 段不可达：%s（在 %dm 处）· 退格撤销该路标"%[planned_points.size(),reason,int(blocked_at)]
+	else:
+		notice="第 %d 段不可达：%s · 退格撤销该路标"%[planned_points.size(),reason]
+	_warn_broken_segment()
 	hud.queue_redraw()
 
 
+# 加下一个路标会把上一个的提示冲掉，只要计划里还有断点就把它一直挂在提示上，
+# 否则玩家会以为已经规划成功。
+func _warn_broken_segment() -> void:
+	var bad: int=route_segment_ok.find(false)
+	if bad>=0 and not notice.contains("不可达"):
+		notice += " · 但第 %d 段不可达：%s"%[bad+1,route_segment_reason[bad]]
+
+
+func undo_route_point() -> void:
+	if planned_points.is_empty(): return
+	planned_points.remove_at(planned_points.size()-1)
+	route_segment_ok.pop_back()
+	route_segment_reason.pop_back()
+	route_segment_paths.pop_back()
+	route_segment_starts.pop_back()
+	_rebuild_route_preview()
+	notice="已撤销 1 个路标，剩余 %d 个"%planned_points.size()
+	if not planned_points.is_empty():
+		var bad: int=route_segment_ok.find(false)
+		if bad>=0: notice="第 %d 段仍不可达：%s"%[bad+1,route_segment_reason[bad]]
+	hud.queue_redraw()
+
+
+func _rebuild_route_preview() -> void:
+	route_preview.clear()
+	for i in route_segment_paths.size():
+		var path: PackedVector3Array=route_segment_paths[i]
+		if path.is_empty(): continue
+		if route_preview.is_empty(): route_preview.append(route_segment_starts[i])
+		route_preview.append_array(path)
+
+
 func commit_route_plan() -> void:
-	if not route_planning or planned_points.is_empty() or not route_preview_valid: return
+	if not route_planning or planned_points.is_empty(): return
+	var bad: int=route_segment_ok.find(false)
+	if bad>=0:
+		# 中间段走不过去，后面的路标就全是空中楼阁；指出是哪一段、为什么，而不是禁止一切编辑。
+		notice="第 %d 段不可达：%s · 撤销该路标或改点后才能确认"%[bad+1,route_segment_reason[bad]]
+		return
 	var previous:=selected.duplicate()
 	selected.assign(planned_members)
 	for i in planned_points.size(): issue_order(planned_points[i],i>0,-1,-1,true)
@@ -807,12 +998,14 @@ func commit_route_plan() -> void:
 	notice="已下达 %d 个顺序路标"%planned_points.size()
 	planned_points.clear()
 	route_preview.clear()
+	_reset_route_segments()
 
 
 func cancel_route_plan() -> void:
 	route_planning=false
 	planned_points.clear()
 	route_preview.clear()
+	_reset_route_segments()
 	notice="已取消路线规划"
 
 
@@ -845,6 +1038,7 @@ func issue_order(destination: Vector3, append := false, target := -1, building :
 	tactics.serial+=1
 	var success := 0
 	var failures:=0
+	var route_reasons: Dictionary={}
 	var firing_slots: Dictionary={}
 	for i in selected.size():
 		var u: Dictionary = squads[selected[i]]
@@ -861,6 +1055,7 @@ func issue_order(destination: Vector3, append := false, target := -1, building :
 		var goal: Vector3=assigned[selected[i]]
 		if goal==Vector3.INF:
 			failures+=1
+			_tally_reason(route_reasons,"阵位排不下")
 			continue
 		if target>=0 or building>=0:
 			var away: Vector3=goal-destination-direction.normalized()*maxf(200,weapon_range(u)*0.82)
@@ -869,6 +1064,7 @@ func issue_order(destination: Vector3, append := false, target := -1, building :
 			goal=tactics.open_slot(goal,firing_slots,36 if u.kind in Models.INFANTRY else 64,destination,weapon_range(u)*0.92)
 			if goal==Vector3.INF:
 				failures+=1
+				_tally_reason(route_reasons,"射击位置已满")
 				continue
 		if append:
 			u.queue.append({"pos": goal, "target": target, "building": building, "mode":order_mode,"formation_order":tactics.serial})
@@ -891,11 +1087,38 @@ func issue_order(destination: Vector3, append := false, target := -1, building :
 			else:
 				failures+=1
 				u.path=PackedVector3Array()
-				u.state="无可达路线"
+				u.state=_route_state(u,false)
+				_tally_reason(route_reasons,u.get("route_reason",""))
 	last_order_report={"accepted":success,"failed":failures}
-	notice = ("追加行军节点" if append else ("集中攻击" if target >= 0 else "建筑爆破" if building >= 0 else "推进并还击")) + " · 接收 %d / 路线失败 %d" % [success,failures]
+	notice = ("追加行军节点" if append else ("集中攻击" if target >= 0 else "建筑爆破" if building >= 0 else "推进并还击")) + " · 接收 %d / 失败 %d" % [success,failures]
+	var top:=_top_reason(route_reasons)
+	if top!="": notice += " · 多为 "+top
+	if deferred or selected.size()>16: notice += " · 路线异步计算中，失败的单位会显示原因"
 	log_event(selection_scope()+"："+notice+(" · 突击班占点，其余外围警戒" if objective_id>=0 else " · 按班分配阵位"))
 	_update_hud()
+
+
+# A* 彻底走不通时，原因要看目标点自己为什么是实心，而不是直线方向上最先撞上什么：
+# 后者在"绕行要过两座桥"的场景里会把玩家指向一条毫不相干的河。
+func _destination_reason(at: Vector3) -> String:
+	var code:=_water_block_code(at.x,at.z)
+	if code==BLOCK_NONE: code=_block_code_at(cell_at(at))
+	return str(BLOCK_TEXT.get(code,"无连通道路")) if code!=BLOCK_NONE else "无连通道路"
+
+
+func _tally_reason(tally: Dictionary, reason: String) -> void:
+	if reason == "": return
+	tally[reason] = int(tally.get(reason, 0)) + 1
+
+
+func _top_reason(tally: Dictionary) -> String:
+	var best := ""
+	var best_count := 0
+	for reason in tally:
+		if int(tally[reason]) > best_count:
+			best_count = int(tally[reason])
+			best = reason
+	return best
 
 
 func _process(delta: float) -> void:
@@ -949,6 +1172,7 @@ func _process(delta: float) -> void:
 			_rebuild_unit_bins()
 			_update_objectives(dt)
 			_enemy_orders()
+			_sweep_stalled_routes()
 		flush_reports()
 	stamp=_record_cost("objectives_ai",stamp)
 	if not paused: _sync_soldier_transforms()
@@ -1720,6 +1944,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed:
 			if event.keycode==KEY_ESCAPE: cancel_route_plan()
 			elif event.keycode==KEY_ENTER: commit_route_plan()
+			elif event.keycode==KEY_BACKSPACE: undo_route_point()
 			elif event.keycode==KEY_P: paused=not paused
 			get_viewport().set_input_as_handled()
 			return
