@@ -113,7 +113,7 @@ func _ready() -> void:
 	commands.add_theme_constant_override("h_separation",5)
 	box.add_child(commands)
 	_button(commands,"本战区全军","Ctrl+A 只选择当前战区的我军（含车辆）；三军全选见右侧按钮",func():battle.select_company(-1))
-	_button(commands,"三军全选","Shift+Ctrl+A 选择包括车辆在内的所有我军，会跨战区接管",func():battle.select_all_sectors())
+	_button(commands,"三军全选","Shift+Ctrl+A 选择包括车辆在内的所有我军；整战区圈选不会中断 AI 代理",func():battle.select_all_sectors())
 	for i in 5:
 		var index: int=i
 		_company_buttons.append(_button(commands,"中部%d连"%(i+1),"只选择当前战区的连队；Shift追加选择",func():battle.select_company(index,_additive())))
@@ -133,6 +133,8 @@ func _ready() -> void:
 	guard_button=_button(commands,"警戒","原地交战",func():battle.stop_selected())
 	_button(commands,"休整治疗","停止作战，等待医疗兵治疗",func():battle.rest_selected())
 	_button(commands,"撤回","返回集结地",func():battle.retreat_selected())
+	_button(commands,"移交指挥权","把选中部队交回战区 AI 代理，立刻重新受命",func():battle.command_ai.release(battle.selected))
+	_button(commands,"全部由我指挥","暂停战区 AI 代理，全军归玩家亲手指挥",func():battle.command_ai.take_over_all())
 	_button(commands,"规划路线","连续设置路标：左键加点，右键确认，退格撤销，Esc 取消",func():battle.begin_route_plan())
 	route_undo=_button(commands,"撤销路标","去掉最后一个路标并保留其余规划",func():battle.undo_route_point())
 	route_confirm=_button(commands,"确认路线","执行已规划路线",func():battle.commit_route_plan())
@@ -206,7 +208,8 @@ func _ready() -> void:
 				var camera:=get_viewport().get_camera_3d()
 				camera.position=center+Vector3(0,700,800)
 				camera.look_at(center)
-			battle._refresh_selection())
+			# 切战区只是换作用域，不该顺手把 AI 关掉 20 秒。
+			battle._refresh_selection(false))
 	var request:=OptionButton.new()
 	request.add_item("基地征调")
 	for kind in ["apc","tank","attack_plane","supply"]:

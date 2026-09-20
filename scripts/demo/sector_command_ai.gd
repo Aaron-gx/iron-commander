@@ -79,7 +79,7 @@ func _new_regiment(key: int) -> Dictionary:
 		"strength": 0.0, "loss_ratio": 1.0, "suppression": 0.0, "full_hp": 0.0,
 		"hp_sum": 0.0, "n": 0, "sup_sum": 0.0, "enemy_hp_sum": 0.0, "enemy_n": 0,
 		"objective": -1, "goal": Vector3.ZERO, "way": "", "decision": "", "focus": -1,
-		"next_think": 0.0, "queued": false, "last_order": "", "last_order_at": -99.0,
+		"next_think": 0.0, "queued": false, "last_order": "", "last_goal": Vector3.ZERO, "last_focus": -1, "last_order_at": -99.0,
 		"refit_until": 0.0}
 
 
@@ -260,7 +260,116 @@ func step(dt: float) -> void:
 	if now >= _reconcile_next: _reconcile_begin()
 	if _reconcile_cursor >= 0: _reconcile_slice()
 	finalize_stats()
+	# "什么时候想"在上层排，"什么时候做"在这里按预算放行；路线队列积压就先让路。
+	var issued := 0
+	while issued < MAX_ORDERS_PER_TICK and not pending.is_empty():
+		if Time.get_ticks_usec() - start > STEP_BUDGET_USEC:
+			stats.budget_hits = int(stats.budget_hits) + 1
+			break
+		if battle.pending_routes.size() > ROUTE_BACKLOG_LIMIT: break
+		order_regiment(int(pending.pop_front()))
+		issued += 1
 	_record_time(start)
+
+
+# 玩家碰过的整团在 20 秒内归玩家，AI 不抢；接管粒度到团，不然同团一半人跟玩家、
+# 一半人被 tactics.coordinate 拉走。
+func is_player_pinned(r: Dictionary) -> bool:
+	var now: float = battle.elapsed
+	for id in r.members:
+		var u: Dictionary = battle.squads[id]
+		if not u.alive: continue
+		if u.get("possessed", false): return true
+		if float(u.get("player_until", 0.0)) > now: return true
+	return false
+
+
+func combat_members(r: Dictionary) -> Array[int]:
+	var out: Array[int] = []
+	for id in r.members:
+		var u: Dictionary = battle.squads[id]
+		if not u.alive or u.get("possessed", false): continue
+		out.append(int(id))
+	return out
+
+
+func _enqueue(key: int) -> void:
+	if not regiments.has(key): return
+	var r: Dictionary = regiments[key]
+	# queued 会被每次重扫清掉，所以还要看队列里是不是已经有它，否则重扫会排重复命令。
+	if r.queued or pending.has(key): return
+	r.queued = true
+	r.next_think = battle.elapsed
+	pending.append(key)
+
+
+# 玩家交还指挥权：立刻让这些团重新思考，体感上"一交就动"。
+func release(members: Array) -> int:
+	var touched := 0
+	var seen: Dictionary = {}
+	for id in members:
+		var u: Dictionary = battle.squads[id]
+		if not u.allied: continue
+		u.player_until = 0.0
+		var key: int = _regiment_key(u)
+		if seen.has(key): continue
+		seen[key] = true
+		_enqueue(key)
+		touched += 1
+	return touched
+
+
+func release_all() -> int:
+	for u in battle.squads:
+		if u.allied: u.player_until = 0.0
+	for key in regiments: _enqueue(int(key))
+	return regiments.size()
+
+
+# 反向操作：玩家要把全部部队收归亲手指挥。
+func take_over_all() -> int:
+	pending.clear()
+	var until: float = battle.elapsed + 999999.0
+	var touched := 0
+	for u in battle.squads:
+		if not u.alive or not u.allied: continue
+		u.player_until = until
+		touched += 1
+	return touched
+
+
+# 命令一律走玩家那条 issue_order 管线：班阵位展开、据点吸附、rally 同步全是复用的，
+# AI 只给团级锚点。deferred 恒真，任何规模都进异步路线队列而不是阻塞当帧。
+func order_regiment(key: int) -> void:
+	if not regiments.has(key): return
+	var r: Dictionary = regiments[key]
+	r.queued = false
+	if is_player_pinned(r): return
+	var members: Array[int] = combat_members(r)
+	if members.is_empty(): return
+	if str(r.decision) == "": r.decision = "hold"
+	for id in members: battle.squads[id].erase("ai_retreat")
+	# 重复同一道命令只压掉战报：几十个团按周期重想，全写日志会把战报刷满。
+	var repeat: bool = str(r.last_order) == str(r.decision) and int(r.focus) == int(r.last_focus) and r.goal.distance_squared_to(r.last_goal) < 1.0
+	var previous: Array[int] = battle.selected.duplicate()
+	battle.selected.assign(members)
+	applying = true
+	battle.order_mode = "move" if str(r.decision) == "march" else "attack"
+	match str(r.decision):
+		"rest":
+			battle.rest_selected(not repeat, "司令部")
+		"hold":
+			battle.stop_selected(not repeat, "司令部")
+		_:
+			battle.issue_order(r.goal, false, int(r.focus), -1, true, "司令部", repeat)
+	applying = false
+	battle.selected.assign(previous)
+	battle._refresh_selection(false)
+	r.last_order = str(r.decision)
+	r.last_goal = r.goal
+	r.last_focus = int(r.focus)
+	r.last_order_at = battle.elapsed
+	stats.orders = int(stats.orders) + 1
 
 
 func _record_time(start: int) -> void:

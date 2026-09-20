@@ -1025,7 +1025,7 @@ func formation_offset(i: int, count: int) -> Vector3:
 	return Vector3(-float(i/12)*22,0,(float(i%12)-float(mini(count,12)-1)*0.5)*17)
 
 
-func issue_order(destination: Vector3, append := false, target := -1, building := -1, deferred:=false, ai_source := "") -> void:
+func issue_order(destination: Vector3, append := false, target := -1, building := -1, deferred:=false, ai_source := "", quiet := false) -> void:
 	if outcome != "" or selected.is_empty(): return
 	# 司令部代打的命令走同一条管线，只是不抢指挥权；ai_source 同时给战报表明命令来源。
 	if ai_source == "": mark_player_control(selected)
@@ -1102,7 +1102,7 @@ func issue_order(destination: Vector3, append := false, target := -1, building :
 	var top:=_top_reason(route_reasons)
 	if top!="": notice += " · 多为 "+top
 	if deferred or selected.size()>16: notice += " · 路线异步计算中，失败的单位会显示原因"
-	log_event((ai_source+" · " if ai_source!="" else "")+selection_scope()+"："+notice+(" · 突击班占点，其余外围警戒" if objective_id>=0 else " · 按班分配阵位"))
+	if not quiet: log_event((ai_source+" · " if ai_source!="" else "")+selection_scope()+"："+notice+(" · 突击班占点，其余外围警戒" if objective_id>=0 else " · 按班分配阵位"))
 	_update_hud()
 
 
@@ -1583,7 +1583,7 @@ func _service_unit(u: Dictionary) -> void:
 		u.cooldown=1.5
 
 
-func rest_selected() -> void:
+func rest_selected(report := true, ai_source := "") -> void:
 	stop_selected(false)
 	mark_player_control(selected)
 	for id in selected:
@@ -1591,7 +1591,7 @@ func rest_selected() -> void:
 		u.resting=true
 		u.state="休整 · 等待医疗" if u.hp<u.max_hp else "休整"
 	notice="休整：脱离伤害5秒后，150米内医疗兵救治存活伤员；阵亡不可复活"
-	log_event(selection_scope()+"：%d个单位停止推进，原地休整"%selected.size())
+	if report: log_event((ai_source+" · " if ai_source!="" else "")+selection_scope()+"：%d个单位停止推进，原地休整"%selected.size())
 	_update_hud()
 
 
@@ -1917,7 +1917,7 @@ func mark_player_control(ids: Array) -> void:
 		if squads[id].allied: squads[id].player_until = until
 
 
-func stop_selected(report:=true) -> void:
+func stop_selected(report:=true, ai_source := "") -> void:
 	mark_player_control(selected)
 	for group in task_groups:
 		if selected.has(group.leader): group.active=false
@@ -1936,7 +1936,7 @@ func stop_selected(report:=true) -> void:
 		u.focus = false
 		u.building = -1
 	notice = "原地警戒"
-	if report and not selected.is_empty(): log_event(selection_scope()+"：%d个单位原地警戒"%selected.size())
+	if report and not selected.is_empty(): log_event((ai_source+" · " if ai_source!="" else "")+selection_scope()+"：%d个单位原地警戒"%selected.size())
 	_update_hud()
 
 
