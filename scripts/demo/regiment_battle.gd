@@ -29,6 +29,9 @@ const BLOCK_TEXT := {
 const ROUTE_MAX_POINTS := 32
 const ROUTE_STALL_SECONDS := 5.0
 const ROUTE_SNAP_NOTICE_METERS := 250.0
+# 玩家一碰某团就把整团从战区 AI 手里接过来，20 秒不再下令则交还。按团而不是按人，
+# 只钉住选中那几个兵会让 tactics.coordinate 把同团其余人重新拉走，裂成两半。
+const COMMAND_TAKEOVER_SECONDS := 20.0
 const SPECS := {
 	"attack_plane":{"name":"攻击机","hp":240.0,"speed":420.0,"range":1400.0,"reload":0.067,"damage":35.0},
 	"sniper": {"name":"狙击手","hp":100.0,"speed":58.0,"range":680.0,"reload":3.5,"damage":0.0},
@@ -74,6 +77,7 @@ var _reported_losses:=0
 var _confirmed_kills:=0
 var _report_time:=0.0
 var tactics=preload("res://scripts/demo/tactical_formation.gd").new()
+var command_ai=preload("res://scripts/demo/sector_command_ai.gd").new()
 var navigation := AStarGrid2D.new()
 var woods := {}
 var formation := 0
@@ -174,6 +178,7 @@ func _ready() -> void:
 	economy=preload("res://scripts/demo/sector_economy.gd").new()
 	economy.battle=self
 	add_child(economy)
+	command_ai.battle=self
 	get_viewport().scaling_3d_scale=0.75
 	fx = BattleFX.new()
 	fx.battle = self
@@ -185,6 +190,7 @@ func _ready() -> void:
 	_build_navigation()
 	_build_objectives()
 	_reorganize_allies()
+	command_ai.reconcile()
 	tactics.coordinate()
 	_build_soldier_lod()
 	possession=preload("res://scripts/demo/unit_possession_3d.gd").new()
@@ -195,7 +201,7 @@ func _ready() -> void:
 	set_performance_mode(true)
 	_update_soldier_lod()
 	select_company(0)
-	log_event("战区链路就绪：连、排、班命令仅作用于当前战区；全军按钮选择三个战区。")
+	log_event("战区链路就绪：连、排、班命令与框选仅作用于当前战区，三军全选才跨区；不在场的战区由司令部代理指挥。")
 	_update_hud()
 
 
@@ -544,7 +550,7 @@ func _build_objectives() -> void:
 		label.pixel_size = 0.6
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		add_child(label)
-		objectives.append({"name": item.name, "pos": at, "progress": 0.0, "owner": false, "flag": flag,"label":label,"contested":false,"rewarded":false})
+		objectives.append({"name": item.name, "pos": at, "progress": 0.0, "owner": false, "flag": flag,"label":label,"contested":false,"rewarded":false,"sector":sector_of_z(at.z)})
 		if item.has("resource"):
 			objectives.back().merge({"resource":item.resource,"side":item.side,"control":item.side*30.0,"owner":item.side==1},true)
 
@@ -1019,8 +1025,10 @@ func formation_offset(i: int, count: int) -> Vector3:
 	return Vector3(-float(i/12)*22,0,(float(i%12)-float(mini(count,12)-1)*0.5)*17)
 
 
-func issue_order(destination: Vector3, append := false, target := -1, building := -1, deferred:=false) -> void:
+func issue_order(destination: Vector3, append := false, target := -1, building := -1, deferred:=false, ai_source := "") -> void:
 	if outcome != "" or selected.is_empty(): return
+	# 司令部代打的命令走同一条管线，只是不抢指挥权；ai_source 同时给战报表明命令来源。
+	if ai_source == "": mark_player_control(selected)
 	var objective_id:=objective_at(destination)
 	if objective_id>=0 and target<0:
 		destination=objectives[objective_id].pos
@@ -1094,7 +1102,7 @@ func issue_order(destination: Vector3, append := false, target := -1, building :
 	var top:=_top_reason(route_reasons)
 	if top!="": notice += " · 多为 "+top
 	if deferred or selected.size()>16: notice += " · 路线异步计算中，失败的单位会显示原因"
-	log_event(selection_scope()+"："+notice+(" · 突击班占点，其余外围警戒" if objective_id>=0 else " · 按班分配阵位"))
+	log_event((ai_source+" · " if ai_source!="" else "")+selection_scope()+"："+notice+(" · 突击班占点，其余外围警戒" if objective_id>=0 else " · 按班分配阵位"))
 	_update_hud()
 
 
@@ -1173,6 +1181,11 @@ func _process(delta: float) -> void:
 			_update_objectives(dt)
 			_enemy_orders()
 			_sweep_stalled_routes()
+			var ai_stamp:=Time.get_ticks_usec()
+			command_ai.step(dt)
+			_record_cost("command_ai",ai_stamp)
+			# 重设基准，指挥 AI 的耗时不再混进 objectives_ai。
+			stamp=Time.get_ticks_usec()
 		flush_reports()
 	stamp=_record_cost("objectives_ai",stamp)
 	if not paused: _sync_soldier_transforms()
@@ -1570,6 +1583,7 @@ func _service_unit(u: Dictionary) -> void:
 
 func rest_selected() -> void:
 	stop_selected(false)
+	mark_player_control(selected)
 	for id in selected:
 		var u: Dictionary=squads[id]
 		u.resting=true
@@ -1876,7 +1890,7 @@ func _spotted_point(point: Vector3) -> bool:
 	return false
 
 
-func _refresh_selection() -> void:
+func _refresh_selection(takeover := true) -> void:
 	if not selected.is_empty():
 		var sector: int=squads[selected[0]].get("sector",0)
 		var one_sector:=true
@@ -1888,10 +1902,21 @@ func _refresh_selection() -> void:
 	_selection_lookup.clear()
 	for id in selected: _selection_lookup[id]=true
 	for id in squads.size(): squads[id].ring.visible = squads[id].alive and _selection_lookup.has(id) and selected.size()<=48
+	# 小批量选择说明玩家真的要亲手带这支部队；整战区圈选只是切 UI 作用域，不该顺手
+	# 把 AI 关掉。AI 自己换 selected 下令时传 false。
+	if takeover and selected.size() <= 96: mark_player_control(selected)
 	_update_hud()
 
 
+func mark_player_control(ids: Array) -> void:
+	if command_ai != null and command_ai.applying: return
+	var until := elapsed + COMMAND_TAKEOVER_SECONDS
+	for id in ids:
+		if squads[id].allied: squads[id].player_until = until
+
+
 func stop_selected(report:=true) -> void:
+	mark_player_control(selected)
 	for group in task_groups:
 		if selected.has(group.leader): group.active=false
 	for id in selected:
@@ -1914,6 +1939,7 @@ func stop_selected(report:=true) -> void:
 
 
 func retreat_selected() -> void:
+	mark_player_control(selected)
 	for group in task_groups:
 		if selected.has(group.leader): group.active=false
 	for id in selected:
@@ -2087,6 +2113,9 @@ func _build_hud() -> void:
 
 
 func _update_hud() -> void:
+	# AI 一个 tick 能下达多条命令，每条都会走到这里；overlay.refresh() 内部有四次全量
+	# 遍历，不拦住就等于把 200ms 节流打成每秒八次扫全表。
+	if command_ai != null and command_ai.applying: return
 	if hud != null: hud.refresh()
 
 
@@ -2391,6 +2420,7 @@ func _update_leaders() -> void:
 
 
 func set_stance(value: String) -> void:
+	mark_player_control(selected)
 	for id in selected:
 		if squads[id].kind in Models.INFANTRY: squads[id].stance=value
 	notice="已应用姿态："+{"auto":"自动","stand":"站立","crouch":"蹲伏","prone":"卧倒"}.get(value,value)
@@ -2489,6 +2519,7 @@ func arm_support(kind: String) -> void:
 func execute_support(point: Vector3) -> bool:
 	var kind:=support_target_mode
 	if not SUPPORT.has(kind): return false
+	if kind=="bombard": mark_player_control(selected)
 	point.y=surface_height(point.x,point.z)
 	if kind=="bombard":
 		var count:=0
