@@ -11,7 +11,6 @@ const Overlay = preload("res://scripts/demo/regiment_overlay.gd")
 const CELL := 40.0
 const HEADQUARTERS := Vector2(6000, 0)
 const SECTOR_NAMES := ["中部", "北部", "南部"]
-const BRIDGES := [-3500.0,-1450.0, -430.0, 0.0, 430.0, 1450.0,3400.0]
 const SPECS := {
 	"attack_plane":{"name":"攻击机","hp":240.0,"speed":420.0,"range":1400.0,"reload":0.067,"damage":35.0},
 	"sniper": {"name":"狙击手","hp":100.0,"speed":58.0,"range":680.0,"reload":3.5,"damage":0.0},
@@ -566,14 +565,14 @@ func _road_surface_uncached(x: float,z: float,along_x: bool,center: float) -> fl
 		h=maxf(h,_natural_surface(x,center+offset) if along_x else _natural_surface(center+offset,z))
 	if along_x:
 		var d := absf(x-_river_x(center))
-		if d<=195: return 20.1
+		if d<=RIVER_DECK_HALF_X: return 20.1
 		# Match the deck with a continuous approach instead of a height step.
 		if d<600:
 			var bank_x:=_river_x(center)+signf(x-_river_x(center))*600
 			var bank:=-INF
 			for offset in [-25.0,-24.0,-18.0,0.0,18.0,24.0,25.0]:
 				bank=maxf(bank,_natural_surface(bank_x,center+offset))
-			return lerpf(20.1,bank+3,(d-195)/405)
+			return lerpf(20.1,bank+3,(d-RIVER_DECK_HALF_X)/405)
 	return h+3.0
 
 
@@ -582,26 +581,26 @@ func _terrain_height(x: float,z: float) -> float:
 	for peak in [Vector4(-1300,850,220,600),Vector4(1700,1800,310,750),Vector4(-2800,-1700,260,650),Vector4(3100,700,340,850)]:
 		height+=peak.z*exp(-Vector2(x-peak.x,z-peak.y).length_squared()/(peak.w*peak.w))
 	if absf(x)>900 and absf(x)<6500:
-		var stream_distance:=absf(z-_tributary_z(x))
-		height=lerpf(30,height,smoothstep(45,130,stream_distance))
+		height=_channel_height(x,z,absf(z-_tributary_z(x)),TRIBUTARY_HALF_WIDTH,
+				TRIBUTARY_SURFACE_Y,TRIBUTARY_BED_Y,height)
 	var base_distance:=maxf(absf(absf(x)-5300)/1250,absf(z+2700)/650)
 	if base_distance<1.3: return lerpf(120,height,smoothstep(1.0,1.3,base_distance))
 	# Grade the terrain with the approach road so outer-bank cliffs cannot bury it.
 	for bridge_z in BRIDGES:
-		if absf(z-bridge_z)>65: continue
+		if absf(z-bridge_z)>70: continue
 		var river_x:=_river_x(bridge_z)
 		var distance:=absf(x-river_x)
-		if distance>195 and distance<600:
+		if distance>RIVER_DECK_HALF_X and distance<600:
 			var bank:=super._terrain_height(river_x+signf(x-river_x)*600,bridge_z)
-			var ramp:=lerpf(17.1,bank,(distance-195)/405)
-			return lerpf(ramp,height,smoothstep(28,65,absf(z-bridge_z)))
+			var ramp:=lerpf(17.1,bank,(distance-RIVER_DECK_HALF_X)/405)
+			return lerpf(ramp,height,smoothstep(RIVER_DECK_HALF_Z,70.0,absf(z-bridge_z)))
 	return height
 
 
 func surface_height(x: float,z: float) -> float:
 	if _tributary_bridge(x,z): return 40.0
 	for bz in BRIDGES:
-		if absf(z-bz)<=28 and absf(x)<=2880: return _road_surface(x,z,true,bz)
+		if absf(z-bz)<=RIVER_DECK_HALF_Z and absf(x)<=2880: return _road_surface(x,z,true,bz)
 	for rx in [390.0,610.0,830.0,1030.0,1450.0]:
 		if absf(x-rx)<=20 and absf(z)<=1600: return _road_surface(x,z,false,rx)
 	return _natural_surface(x,z)
@@ -637,10 +636,7 @@ func _build_navigation() -> void:
 func _refresh_cell(c: Vector2i) -> void:
 	if not navigation.is_in_boundsv(c): return
 	var p: Vector2 = navigation.get_point_position(c)
-	var river := absf(p.x - _river_x(p.y)) < 185 or _tributary_water(p.x,p.y)
-	for bz in BRIDGES:
-		if absf(p.y - bz) <= 21: river = false
-	var blocked := river
+	var blocked := river_block(p.x, p.y)
 	if physical_cover!=null and physical_cover.blocks(Vector3(p.x,surface_height(p.x,p.y),p.y),8): blocked=true
 	for b in _near_structures(Vector3(p.x,0,p.y),80):
 		if not b.destroyed and absf(p.x - b.pos.x) < b.size.x * 0.5 + 24 and absf(p.y - b.pos.z) < b.size.y * 0.5 + 24:
@@ -726,12 +722,7 @@ func clear_walk_segment(a: Vector3,b: Vector3) -> bool:
 		var p:=a.lerp(b,float(i)/steps)
 		var c:=cell_at(p)
 		if not navigation.is_in_boundsv(c) or navigation.is_point_solid(c): return false
-		if _tributary_water(p.x,p.z): return false
-		if absf(p.x-_river_x(p.z))<185:
-			var bridge:=false
-			for z in BRIDGES:
-				if absf(p.z-z)<=24: bridge=true
-			if not bridge: return false
+		if river_block(p.x,p.z): return false
 	return true
 
 
@@ -743,11 +734,10 @@ func direct_clear(a: Vector3,b: Vector3,radius: float) -> bool:
 		var p:=a.lerp(b,float(i)/steps)
 		if physical_cover.blocks(p,radius): return false
 		if absf(p.x)>WORLD_X/2-radius or absf(p.z)>WORLD_Z/2-radius: return false
-		if _tributary_water(p.x,p.z): return false
-		if absf(p.x-_river_x(p.z))<195:
+		if absf(p.x-_river_x(p.z))<_river_width(p.z) or _tributary_water(p.x,p.z):
 			var bridge:=false
 			for z in BRIDGES:
-				if absf(p.z-z)+radius<=29: bridge=true
+				if absf(p.z-z)+radius<=RIVER_DECK_HALF_Z: bridge=true
 			if not bridge: return false
 		for house in houses:
 			var local: Vector3=house.node.to_local(p)
@@ -1876,38 +1866,6 @@ func _build_road_network() -> void:
 		for x in [1600.0,3200.0,4800.0,6200.0]:
 			var at:=Vector3(x*side,38,_tributary_z(x*side))
 			_box("TributaryBridge",at,Vector3(52,4,220),materials.concrete)
-
-func _tributary_z(x: float) -> float:
-	return 2300+sin(absf(x)*0.0015)*340
-
-func _tributary_bridge(x: float,z: float) -> bool:
-	if absf(z-_tributary_z(x))>110: return false
-	for bx in [1600.0,3200.0,4800.0,6200.0]:
-		if absf(absf(x)-bx)<26: return true
-	return false
-
-func _tributary_water(x: float,z: float) -> bool:
-	return absf(x)>900 and absf(x)<6500 and absf(z-_tributary_z(x))<48 and not _tributary_bridge(x,z)
-
-func _build_river() -> void:
-	super._build_river()
-	for side in [-1,1]:
-		var st:=SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for i in 140:
-			var x0: float=(900+i*40)*side
-			var x1: float=(940+i*40)*side
-			var z0:=_tributary_z(x0)
-			var z1:=_tributary_z(x1)
-			for p in [Vector3(x0,34,z0-48),Vector3(x1,34,z1-48),Vector3(x1,34,z1+48),Vector3(x0,34,z0-48),Vector3(x1,34,z1+48),Vector3(x0,34,z0+48)]:
-				st.set_normal(Vector3.UP)
-				st.add_vertex(p)
-		var node:=MeshInstance3D.new()
-		node.name="Tributary%d"%side
-		node.mesh=st.commit()
-		node.material_override=get_node("River").material_override
-		add_child(node)
-
 
 func _solid_road(along_x: bool,center: float,start: float,end: float,width: float) -> void:
 	var st:=SurfaceTool.new()

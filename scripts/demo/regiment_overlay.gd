@@ -620,9 +620,9 @@ func _build_map_image() -> void:
 			var wz: float = (float(y) / 180 - 0.5) * battle.WORLD_Z
 			var height: float = battle._terrain_height(wx, wz)
 			var color := Color("54674b").lerp(Color("b4b9a2"), clampf(height / 800, 0, 1))
-			if absf(wx - battle._river_x(wz)) < 120: color = Color("498393")
+			if absf(wx - battle._river_x(wz)) < battle._river_width(wz) or battle._tributary_water(wx, wz): color = Color("498393")
 			for z in battle.BRIDGES:
-				if absf(wz - z) < 24: color = Color("bbb9a6")
+				if absf(wz - z) < battle.RIVER_DECK_HALF_Z: color = Color("bbb9a6")
 			image.set_pixel(x, y, color)
 	_map_image = ImageTexture.create_from_image(image)
 

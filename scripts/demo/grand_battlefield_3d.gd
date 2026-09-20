@@ -8,6 +8,18 @@ const WORLD_X := 15200.0
 const WORLD_Z := 11600.0
 const TERRAIN_COLS := 488
 const TERRAIN_ROWS := 376
+# 河道参数的唯一真相源：可见水面、地形河槽与导航阻挡必须来自同一组数字，
+# 否则会出现"看不见水却过不去"或"看得见水却走得过去"的裂缝。
+const BRIDGES := [-3500.0, -1450.0, -430.0, 0.0, 430.0, 1450.0, 3400.0]
+const RIVER_HALF_WIDTH := 176.0
+const RIVER_SURFACE_Y := -5.5
+const RIVER_BED_Y := -12.0
+# 桥面实际尺寸：x 方向半跨 195，z 方向半进深 33（见 _build_bridges）。
+const RIVER_DECK_HALF_X := 195.0
+const RIVER_DECK_HALF_Z := 33.0
+const TRIBUTARY_HALF_WIDTH := 48.0
+const TRIBUTARY_SURFACE_Y := 34.0
+const TRIBUTARY_BED_Y := 25.0
 
 var terrain_noise := FastNoiseLite.new()
 var detail_noise := FastNoiseLite.new()
@@ -242,10 +254,9 @@ func _terrain_height(x: float, z: float) -> float:
 	if x > 280.0 and x < 960.0:
 		var flat := 20.0 + detail_noise.get_noise_2d(x * 0.7, z * 0.7) * 7.0
 		height = lerpf(height, flat, 0.78)
-	# 河谷连续下切。
-	var river_dist := absf(x - _river_x(z))
-	var valley := smoothstep(110.0, 360.0, river_dist)
-	height = lerpf(-10.0 + detail * 0.08, height, valley)
+	# 河道是绝对高程的河槽：水面宽度与地形交界处严格重合。
+	height = _channel_height(x, z, absf(x - _river_x(z)), _river_width(z),
+			RIVER_SURFACE_Y, RIVER_BED_Y, height)
 	return height
 
 
@@ -253,40 +264,117 @@ func _river_x(z: float) -> float:
 	return 40.0 + sin(z * 0.0035) * 105.0 + sin(z * 0.008) * 28.0
 
 
+# 恒定宽度的河道看起来像人工运河，这里让岸线沿程呼吸 ±10%。
+# 上限 193.6 仍小于桥面半跨 195，所以任何一座桥都能完整跨过最宽处。
+func _river_width(z: float) -> float:
+	return RIVER_HALF_WIDTH * (1.0 + sin(z * 0.0021) * 0.062 + sin(z * 0.0067 + 1.9) * 0.038)
+
+
+func _tributary_z(x: float) -> float:
+	return 2300.0 + sin(absf(x) * 0.0015) * 340.0
+
+
+func _tributary_bridge(x: float, z: float) -> bool:
+	if absf(z - _tributary_z(x)) > 110.0: return false
+	for bx in [1600.0, 3200.0, 4800.0, 6200.0]:
+		if absf(absf(x) - bx) < 26.0: return true
+	return false
+
+
+func _tributary_water(x: float, z: float) -> bool:
+	return absf(x) > 900.0 and absf(x) < 6500.0 \
+			and absf(z - _tributary_z(x)) < TRIBUTARY_HALF_WIDTH \
+			and not _tributary_bridge(x, z)
+
+
+# 主河与支流合并在一起的可通行判定，导航、路段检查与直射判定共用。
+func river_block(x: float, z: float) -> bool:
+	if _tributary_water(x, z): return true
+	if absf(x - _river_x(z)) >= _river_width(z): return false
+	for bz in BRIDGES:
+		if absf(z - bz) <= RIVER_DECK_HALF_Z: return false
+	return true
+
+
+# 把河道外的自然地形改写成一条断面连续的河槽：谷底到岸边线性抬到水面，
+# 岸边之外再平滑回自然高程，并且绝不允许堆出高于自然地面的堤。
+func _channel_height(x: float, z: float, distance: float, half_width: float,
+		surface_y: float, bed_y: float, natural: float) -> float:
+	var t := distance / half_width
+	if t < 1.0:
+		var bed := bed_y + detail_noise.get_noise_2d(x * 0.5, z * 0.5) * 3.2
+		return lerpf(bed, surface_y, pow(t, 1.4))
+	return minf(natural, lerpf(surface_y, natural, smoothstep(1.0, 1.8, t)))
+
+
 func _build_river() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var segments := 260
-	var half_width := 105.0
-	for i in segments:
-		var z0 := -WORLD_Z * 0.5 + WORLD_Z * float(i) / segments
-		var z1 := -WORLD_Z * 0.5 + WORLD_Z * float(i + 1) / segments
+	var stations := 260
+	var lanes := 10
+	# 主河：沿 z 推进，横断面沿 x 分成若干道，横向参数才能写进顶点色。
+	for i in stations:
+		var z0 := -WORLD_Z * 0.5 + WORLD_Z * float(i) / stations
+		var z1 := -WORLD_Z * 0.5 + WORLD_Z * float(i + 1) / stations
 		var x0 := _river_x(z0)
 		var x1 := _river_x(z1)
-		for p in [
-			Vector3(x0 - half_width, -5.5, z0), Vector3(x0 + half_width, -5.5, z0), Vector3(x1 + half_width, -5.5, z1),
-			Vector3(x0 - half_width, -5.5, z0), Vector3(x1 + half_width, -5.5, z1), Vector3(x1 - half_width, -5.5, z1),
-		]:
-			st.set_normal(Vector3.UP)
-			st.set_uv(Vector2(p.x * 0.015, p.z * 0.015))
-			st.add_vertex(p)
+		var w0 := _river_width(z0)
+		var w1 := _river_width(z1)
+		for lane in lanes:
+			var t0 := -1.0 + 2.0 * lane / lanes
+			var t1 := -1.0 + 2.0 * (lane + 1) / lanes
+			_water_quad(st,
+					Vector3(x0 + w0 * t0, RIVER_SURFACE_Y, z0),
+					Vector3(x0 + w0 * t1, RIVER_SURFACE_Y, z0),
+					Vector3(x1 + w1 * t1, RIVER_SURFACE_Y, z1),
+					Vector3(x1 + w1 * t0, RIVER_SURFACE_Y, z1), t0, t1, 1.0, 1.0)
+	# 两条支流：沿 x 推进、向主河汇流，所以流速系数更大来表现落差。
+	for side in [-1.0, 1.0]:
+		for i in 140:
+			var a0: float = (900.0 + i * 40.0) * side
+			var a1: float = (940.0 + i * 40.0) * side
+			var c0 := _tributary_z(a0)
+			var c1 := _tributary_z(a1)
+			for lane in 4:
+				var t0 := -1.0 + lane * 0.5
+				var t1 := -1.0 + (lane + 1) * 0.5
+				_water_quad(st,
+						Vector3(a0, TRIBUTARY_SURFACE_Y, c0 + TRIBUTARY_HALF_WIDTH * t0),
+						Vector3(a0, TRIBUTARY_SURFACE_Y, c0 + TRIBUTARY_HALF_WIDTH * t1),
+						Vector3(a1, TRIBUTARY_SURFACE_Y, c0 + TRIBUTARY_HALF_WIDTH * t1),
+						Vector3(a1, TRIBUTARY_SURFACE_Y, c0 + TRIBUTARY_HALF_WIDTH * t0), t0, t1, 0.0, 1.65)
 	var river := MeshInstance3D.new()
 	river.name = "River"
 	river.mesh = st.commit()
-	var water_mat := ShaderMaterial.new()
-	var shader := Shader.new()
-	shader.code = """
-shader_type spatial;
-render_mode cull_disabled;
-void vertex(){ VERTEX.y += sin(VERTEX.z * 0.045 + TIME * 1.1) * 0.8 + sin(VERTEX.x * 0.08 + TIME * 1.7) * 0.35; }
-void fragment(){
- ALBEDO = mix(vec3(0.035,0.20,0.28), vec3(0.12,0.38,0.48), clamp(NORMAL.y,0.0,1.0));
- METALLIC = 0.42; ROUGHNESS = 0.22; SPECULAR = 0.9;
-}
-"""
-	water_mat.shader = shader
-	river.material_override = water_mat
+	river.material_override = _water_material()
 	add_child(river)
+
+
+# lateral0/lateral1: 该横断道两侧的离岸归一化参数，写进顶点色 R 来驱动泡沫带与流速衰减。
+# flow_axis: 顶点色 A，1 表示沿 +z 流动，0 表示朝主河汇流。
+func _water_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+		lateral0: float, lateral1: float, flow_axis: float, flow_rate: float) -> void:
+	for pair in [[a, lateral0], [b, lateral1], [c, lateral1], [a, lateral0], [c, lateral1], [d, lateral0]]:
+		var p: Vector3 = pair[0]
+		var lateral: float = pair[1]
+		st.set_normal(Vector3.UP)
+		st.set_uv(Vector2(p.x * 0.015, p.z * 0.015))
+		var edge := absf(lateral)
+		st.set_color(Color(lateral, clampf(1.0 - edge * edge, 0.0, 1.0), flow_rate, flow_axis))
+		st.add_vertex(p)
+
+
+func _water_material() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/river.gdshader")
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if sun != null:
+		mat.set_shader_parameter("sun_direction", -sun.global_transform.basis.z)
+	var deck: Array[Vector3] = []
+	for bz in BRIDGES:
+		deck.append(Vector3(_river_x(bz), bz, RIVER_DECK_HALF_Z))
+	mat.set_shader_parameter("bridges", deck)
+	return mat
 
 
 func _build_road_network() -> void:
@@ -337,7 +425,7 @@ func _make_road_markings(points: Array[Vector3]) -> void:
 
 
 func _build_bridges() -> void:
-	for z in [-3500.0,-1450.0, -430.0, 0.0, 430.0, 1450.0,3400.0]:
+	for z in BRIDGES:
 		var cx := _river_x(z)
 		var deck_y := 14.0
 		_box("BridgeDeck", Vector3(cx, deck_y, z), Vector3(390.0, 10.0, 66.0), materials["steel"])
@@ -412,7 +500,7 @@ func _build_forest() -> void:
 			for b in get("structures"):
 				if absf(x-b.pos.x)<b.size.x*0.5+25 and absf(z-b.pos.z)<b.size.y*0.5+25: occupied=true; break
 			if occupied: continue
-		if absf(x - _river_x(z)) < 190.0 or _near_main_road(x, z, 58.0):
+		if absf(x - _river_x(z)) < _river_width(z) + 16.0 or _near_main_road(x, z, 58.0):
 			continue
 		if absf(absf(z) - 1450.0) < 65.0:
 			continue
