@@ -1,0 +1,149 @@
+{
+  "inspire_charge": {
+    "id": "inspire_charge", "name": "鼓舞冲锋", "branch": "offense",
+    "rank_required": 1, "prerequisite": "", "is_passive": false,
+    "cooldown": 90, "duration": 30,
+    "description": "主动：选中单位获得30秒攻击+20%，速度+30%",
+    "effects": {"dmg_mult": 1.2, "speed_mult": 1.3, "target": "selected"}
+  },
+  "flank_tactics": {
+    "id": "flank_tactics", "name": "侧翼战术", "branch": "offense",
+    "rank_required": 2, "prerequisite": "inspire_charge", "is_passive": true,
+    "cooldown": 0, "duration": 0,
+    "description": "被动：从侧面/背面攻击额外+25%伤害",
+    "effects": {"flank_bonus": 0.25}
+  },
+  "focus_fire": {
+    "id": "focus_fire", "name": "火力集中", "branch": "offense",
+    "rank_required": 3, "prerequisite": "flank_tactics", "is_passive": false,
+    "cooldown": 120, "duration": 20,
+    "description": "主动：全军集中火力20秒，伤害+25%",
+    "effects": {"dmg_mult": 1.25, "target": "all"}
+  },
+  "armor_assault": {
+    "id": "armor_assault", "name": "装甲突击", "branch": "offense",
+    "rank_required": 4, "prerequisite": "focus_fire", "is_passive": true,
+    "cooldown": 0, "duration": 0,
+    "description": "被动：坦克速度+20%，交火首发伤害+30%",
+    "effects": {"tank_speed": 1.2, "tank_first_shot": 0.3}
+  },
+  "steel_torrent": {
+    "id": "steel_torrent", "name": "钢铁洪流", "branch": "offense",
+    "rank_required": 5, "prerequisite": "armor_assault", "is_passive": false,
+    "cooldown": 180, "duration": 30,
+    "description": "主动：所有装甲单位30秒内受伤-50%",
+    "effects": {"dmg_taken": 0.5, "target": "vehicles"}
+  },
+  "blitzkrieg": {
+    "id": "blitzkrieg", "name": "闪电战", "branch": "offense",
+    "rank_required": 6, "prerequisite": "steel_torrent", "is_passive": true,
+    "cooldown": 0, "duration": 0,
+    "description": "被动：占领区域后该回合部队弹药自动补满",
+    "effects": {"capture_refill": true}
+  },
+  "all_out_attack": {
+    "id": "all_out_attack", "name": "全面进攻", "branch": "offense",
+    "rank_required": 7, "prerequisite": "blitzkrieg", "is_passive": false,
+    "cooldown": 300, "duration": 999,
+    "description": "主动：全军攻击+15%，持续整场战斗",
+    "effects": {"dmg_mult": 1.15, "target": "all"}
+  },
+  "hold_position": {
+    "id": "hold_position", "name": "坚守阵地", "branch": "defense",
+    "rank_required": 1, "prerequisite": "", "is_passive": false,
+    "cooldown": 90, "duration": 30,
+    "description": "主动：选中步兵30秒内受伤-30%",
+    "effects": {"dmg_taken": 0.7, "target": "selected"}
+  },
+  "trench_expert": {
+    "id": "trench_expert", "name": "战壕专家", "branch": "defense",
+    "rank_required": 2, "prerequisite": "hold_position", "is_passive": true,
+    "cooldown": 0, "duration": 0,
+    "description": "被动：工事建造速度+50%，工事防御+10",
+    "effects": {"build_speed": 1.5, "fort_def": 10}
+  },
+  "counterattack": {
+    "id": "counterattack", "name": "反击", "branch": "defense",
+    "rank_required": 3, "prerequisite": "trench_expert", "is_passive": true,
+    "cooldown": 0, "duration": 0,
+    "description": "被动：防御中（D键）反击伤害+20%",
+    "effects": {"defend_dmg": 1.2}
+  },
+  "fortress_mindset": {
+    "id": "fortress_mindset", "name": "堡垒心理", "branch": "defense",
+    "rank_required": 4, "prerequisite": "counterattack", "is_passive": true,
+    "cooldown": 0, "duration": 0,
+    "description": "被动：工事中的单位士气不会低于50",
+    "effects": {"fort_morale_floor": 50}
+  },
+  "elastic_defense": {
+    "id": "elastic_defense", "name": "弹性防御", "branch": "defense",
+    "rank_required": 5, "prerequisite": "fortress_mindset", "is_passive": false,
+    "cooldown": 120, "duration": 20,
+    "description": "主动：全军20秒内不会溃逃",
+    "effects": {"no_rout": true, "target": "all"}
+  },
+  "iron_wall": {
+    "id": "iron_wall", "name": "铁壁", "branch": "defense",
+    "rank_required": 6, "prerequisite": "elastic_defense", "is_passive": true,
+    "cooldown": 0, "duration": 0,
+    "description": "被动：所有步兵+10装甲值",
+    "effects": {"infantry_armor": 10}
+  },
+  "never_retreat": {
+    "id": "never_retreat", "name": "绝不后退", "branch": "defense",
+    "rank_required": 7, "prerequisite": "iron_wall", "is_passive": false,
+    "cooldown": 300, "duration": 60,
+    "description": "主动：全军士气锁定80，持续60秒",
+    "effects": {"morale_lock": 80, "target": "all"}
+  },
+  "recon_instinct": {
+    "id": "recon_instinct", "name": "侦察本能", "branch": "support",
+    "rank_required": 1, "prerequisite": "", "is_passive": true,
+    "cooldown": 0, "duration": 0,
+    "description": "被动：所有单位视野+1格",
+    "effects": {"sight_bonus": 1}
+  },
+  "precision_barrage": {
+    "id": "precision_barrage", "name": "精确炮击", "branch": "support",
+    "rank_required": 2, "prerequisite": "recon_instinct", "is_passive": false,
+    "cooldown": 75, "duration": 0,
+    "description": "主动：呼叫5发精确炮击轰击指定区域",
+    "effects": {"barrage": "precision"}
+  },
+  "supply_master": {
+    "id": "supply_master", "name": "补给大师", "branch": "support",
+    "rank_required": 3, "prerequisite": "precision_barrage", "is_passive": true,
+    "cooldown": 0, "duration": 0,
+    "description": "被动：补给车容量+50%，补给速度+20%",
+    "effects": {"cargo_mult": 1.5, "resupply_mult": 1.2}
+  },
+  "air_recon": {
+    "id": "air_recon", "name": "空中侦察", "branch": "support",
+    "rank_required": 4, "prerequisite": "supply_master", "is_passive": false,
+    "cooldown": 150, "duration": 30,
+    "description": "主动：揭示大范围迷雾30秒",
+    "effects": {"reveal_radius": 10}
+  },
+  "fire_coverage": {
+    "id": "fire_coverage", "name": "火力覆盖", "branch": "support",
+    "rank_required": 5, "prerequisite": "air_recon", "is_passive": false,
+    "cooldown": 150, "duration": 0,
+    "description": "主动：呼叫8发大范围炮火覆盖",
+    "effects": {"barrage": "heavy"}
+  },
+  "air_supremacy": {
+    "id": "air_supremacy", "name": "制空权", "branch": "support",
+    "rank_required": 6, "prerequisite": "fire_coverage", "is_passive": true,
+    "cooldown": 0, "duration": 0,
+    "description": "被动：炮火支援冷却时间-50%",
+    "effects": {"barrage_cd_mult": 0.5}
+  },
+  "full_support": {
+    "id": "full_support", "name": "全面支援", "branch": "support",
+    "rank_required": 7, "prerequisite": "air_supremacy", "is_passive": false,
+    "cooldown": 300, "duration": 0,
+    "description": "主动：精确炮击 + 全军补给空投（弹药补满）",
+    "effects": {"barrage": "precision", "resupply_all": true}
+  }
+}

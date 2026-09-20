@@ -1,0 +1,22 @@
+# Godot 4 editor cache and local editor data
+.godot/
+Godot/
+
+# Historical code backups and acceptance logs (kept on disk, not versioned)
+build/
+
+# Ad-hoc asset backups
+assets/_backup_*/
+
+# Exported builds
+export/
+*.pck
+*.zip
+
+# OS noise
+Thumbs.db
+Desktop.ini
+
+# Note: *.uid and *.import are intentionally TRACKED.
+# Godot 4.4+ treats .uid as stable resource identifiers and .import as
+# committed import settings; ignoring them breaks references across machines.

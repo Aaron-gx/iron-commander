@@ -1,0 +1,56 @@
+{
+  "id": "normandy_1944",
+  "name": "诺曼底登陆 · 霸王行动",
+  "era": "1944年夏季 · 二战西线",
+  "description": "1944年6月6日，盟军发起人类历史上最大规模的两栖登陆战。作为前线盟军指挥官，你将率部从奥马哈血腥海滩杀出血路，突破险恶的灌木丛林地带，攻克瑟堡深水良港，最终合围法莱斯口袋，彻底粉碎德军西线主力！",
+  "missions": [
+    {
+      "id": "normandy_1",
+      "name": "第1关 · 奥马哈海滩血战",
+      "brief": "冲滩！敌军依托高崖碉堡与重机枪严密封锁海滩。呼叫盟军战列舰进行舰炮火力覆盖，掩护步兵与工兵炸开铁丝网与反坦克障碍！",
+      "historical_note": "1944年6月6日清晨，美军第1步兵师在奥马哈海滩遭遇德军第352步兵师顽强抵抗。在驱逐舰近距离舰炮支援与工兵勇敢破障下，最终打破僵局。",
+      "config": {
+        "tutorial": false, "random_map": false, "seed": 19440606, "fog": true,
+        "weather": "clear", "barrages": 5, "naval_support": true, "air_support": true,
+        "player": {"infantry_rifle": 4, "infantry_mg": 2, "engineer": 2, "infantry_at": 1},
+        "enemy": {"infantry_mg": 3, "infantry_mortar": 2, "infantry_rifle": 4}
+      }
+    },
+    {
+      "id": "normandy_2",
+      "name": "第2关 · 树篱区恶战",
+      "brief": "深入诺曼底腹地农田灌木区（Bocage）。厚重树篱严重阻挡视线与装甲机动，德军装甲猎兵伺机伏击。运用步坦协同逐块清剿农舍与果园。",
+      "historical_note": "诺曼底灌木树篱是由数百年生长在地垄上的密林与土堤组成，自然形成的防御工事让盟军坦克举步维艰，直到战地改装'长尾鲨'防割器才改善局面。",
+      "config": {
+        "tutorial": false, "random_map": true, "seed": 19440615, "fog": true,
+        "weather": "rain", "barrages": 3, "naval_support": false, "air_support": true,
+        "player": {"medium_tank": 2, "light_tank": 1, "infantry_rifle": 3, "infantry_at": 1, "supply_truck": 1},
+        "enemy": {"medium_tank": 2, "infantry_at": 2, "infantry_mg": 2, "infantry_rifle": 3}
+      }
+    },
+    {
+      "id": "normandy_3",
+      "name": "第3关 · 瑟堡港攻坚",
+      "brief": "攻占瑟堡深水良港以打通战略后勤大动脉。敌军据守城防要塞与码头仓库，调集榴弹炮与重型战车攻破敌军核心堡垒群！",
+      "historical_note": "瑟堡是诺曼底战役中夺取的最关键大型深水港口。德军要塞指挥官舒尔茨坚守地下掩体，经过数日激战后盟军于6月27日迫使其投降。",
+      "config": {
+        "tutorial": false, "random_map": false, "seed": 19440627, "fog": true,
+        "weather": "fog", "barrages": 4, "naval_support": false, "air_support": true,
+        "player": {"heavy_tank": 1, "medium_tank": 2, "howitzer": 1, "engineer": 1, "infantry_rifle": 3, "supply_truck": 1},
+        "enemy": {"heavy_tank": 1, "medium_tank": 2, "infantry_mg": 3, "infantry_at": 2}
+      }
+    },
+    {
+      "id": "normandy_4",
+      "name": "第4关 · 法莱斯口袋歼灭战",
+      "brief": "盟军南北铁钳合围！呼叫皇家空军与陆航轰炸机进行大面积毁灭轰炸，聚歼被围困在法莱斯走廊内的德军装甲军团主力！",
+      "historical_note": "1944年8月中旬，盟军在法莱斯形成包围圈，德军第7集团军和第5装甲集团军残部遭受盟军空地联合绞杀，西线德军精锐力量几乎损失殆尽。",
+      "config": {
+        "tutorial": false, "random_map": true, "seed": 19440819, "fog": true,
+        "weather": "clear", "barrages": 5, "naval_support": false, "air_support": true,
+        "player": {"heavy_tank": 2, "medium_tank": 3, "howitzer": 1, "recon_car": 1, "supply_truck": 1},
+        "enemy": {"heavy_tank": 2, "medium_tank": 3, "howitzer": 1, "infantry_at": 3, "infantry_mg": 2}
+      }
+    }
+  ]
+}

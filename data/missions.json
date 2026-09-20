@@ -1,0 +1,365 @@
+{
+  "chapters": [
+    {
+      "id": "tutorial",
+      "name": "新兵训练营",
+      "rank_required": 1,
+      "missions": [
+        {
+          "id": "t1",
+          "name": "教程1 · 基本战斗",
+          "brief": "学习选择、移动与攻击：左键选择单位，右键移动，右键点击敌军直接攻击。",
+          "config": {
+            "tutorial": true, "random_map": false, "seed": 20260910, "fog": false,
+            "weather": "clear", "barrages": 0,
+            "player": {"infantry_rifle": 2},
+            "enemy": {"infantry_rifle": 1}
+          }
+        },
+        {
+          "id": "t2",
+          "name": "教程2 · 掩体与地形",
+          "brief": "森林+30防御、高地命中+15%、公路移动×2。利用地形接近敌方掩体后的步枪班。",
+          "config": {
+            "tutorial": true, "random_map": false, "seed": 20260911, "fog": true,
+            "weather": "clear", "barrages": 0,
+            "player": {"infantry_rifle": 2, "infantry_mg": 1},
+            "enemy": {"infantry_rifle": 2}
+          }
+        },
+        {
+          "id": "t3",
+          "name": "教程3 · 协同作战",
+          "brief": "迫击炮需要架设时间，可越障碍曲射并施加压制。用机枪压制、步兵推进、迫击炮点名。",
+          "config": {
+            "tutorial": true, "random_map": false, "seed": 20260912, "fog": true,
+            "weather": "clear", "barrages": 0,
+            "player": {"infantry_rifle": 2, "infantry_mortar": 1},
+            "enemy": {"infantry_mg": 1, "infantry_rifle": 2}
+          }
+        },
+        {
+          "id": "t4",
+          "name": "教程4 · 装甲战",
+          "brief": "坦克装甲厚重但惧怕反坦克火箭；反坦克组侧击坦克效果最佳。步坦协同是关键。",
+          "config": {
+            "tutorial": true, "random_map": false, "seed": 20260913, "fog": true,
+            "weather": "clear", "barrages": 1,
+            "player": {"infantry_rifle": 1, "infantry_at": 1, "light_tank": 1},
+            "enemy": {"light_tank": 1, "infantry_rifle": 2}
+          }
+        },
+        {
+          "id": "t5",
+          "name": "教程5 · 后勤与士气",
+          "brief": "弹药会耗尽、士气会崩溃。补给车靠近友军自动补弹——守住阵地，顶住敌军波次进攻！",
+          "config": {
+            "tutorial": true, "random_map": false, "seed": 20260914, "fog": true,
+            "weather": "clear", "barrages": 2,
+            "player": {"infantry_rifle": 3, "supply_truck": 1},
+            "enemy": {"infantry_rifle": 2, "infantry_mg": 1},
+            "reinforcements": [
+              {"at": 90.0, "team": 1, "tile": [34, 14], "units": {"infantry_rifle": 2}},
+              {"at": 160.0, "team": 1, "tile": [35, 10], "units": {"infantry_mg": 1, "infantry_rifle": 1}}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "ch1",
+      "name": "第一章 · 前线排长",
+      "rank_required": 1,
+      "missions": [
+        {
+          "id": "c1_1",
+          "name": "1-1 初次交火",
+          "brief": "清除前方哨卡。展开部队，机枪压制，步兵包抄。",
+          "config": {
+            "tutorial": false, "random_map": false, "seed": 20261001, "fog": true,
+            "weather": "clear", "barrages": 1,
+            "player": {"infantry_rifle": 2, "infantry_mg": 1},
+            "enemy": {"infantry_rifle": 2, "infantry_mg": 1}
+          }
+        },
+        {
+          "id": "c1_2",
+          "name": "1-2 夜袭",
+          "brief": "夜色掩护下偷袭敌营：视野-60%，双方命中率下降。轻装快速突入，速战速决。",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20261002, "fog": true,
+            "weather": "night", "barrages": 1,
+            "player": {"infantry_rifle": 3},
+            "enemy": {"infantry_rifle": 2, "infantry_mg": 1}
+          }
+        },
+        {
+          "id": "c1_3",
+          "name": "1-3 坚守阵地",
+          "brief": "防御战：敌军将发起多波进攻。布置机枪与迫击炮阵地，D键原地防御减少20%伤害。",
+          "config": {
+            "tutorial": false, "random_map": false, "seed": 20261003, "fog": true,
+            "weather": "clear", "barrages": 2,
+            "player": {"infantry_rifle": 3, "infantry_mortar": 1},
+            "enemy": {"infantry_rifle": 3, "infantry_mg": 1},
+            "reinforcements": [
+              {"at": 100.0, "team": 1, "tile": [34, 14], "units": {"infantry_rifle": 2}},
+              {"at": 180.0, "team": 1, "tile": [35, 10], "units": {"infantry_mg": 1, "infantry_rifle": 1}}
+            ]
+          }
+        },
+        {
+          "id": "c1_4",
+          "name": "1-4 桥头堡",
+          "brief": "夺取大桥东侧据点。工兵可建造沙袋/战壕/雷场（选中工兵后点击建造按钮），巩固桥头堡。",
+          "config": {
+            "tutorial": false, "random_map": false, "seed": 20261004, "fog": true,
+            "weather": "clear", "barrages": 2,
+            "player": {"infantry_rifle": 4, "infantry_mg": 1, "engineer": 1},
+            "enemy": {"infantry_rifle": 3, "infantry_mg": 1, "infantry_at": 1}
+          }
+        },
+        {
+          "id": "c1_5",
+          "name": "1-5 晋升之战",
+          "brief": "全连出击，歼灭敌方一个排。综合运用一切所学——胜利即晋升连长！",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20261005, "fog": true,
+            "weather": "rain", "barrages": 2,
+            "player": {"infantry_rifle": 3, "infantry_mg": 1, "infantry_mortar": 1, "infantry_at": 1},
+            "enemy": {"infantry_rifle": 4, "infantry_mg": 1, "infantry_mortar": 1}
+          }
+        }
+      ]
+    },
+    {
+      "id": "ch2",
+      "name": "第二章 · 攻坚营长",
+      "rank_required": 2,
+      "missions": [
+        {
+          "id": "c2_1",
+          "name": "2-1 装甲初阵",
+          "brief": "首次指挥坦克！坦克正面硬撼步兵，但小心敌方反坦克组的火箭——先敲掉反坦克火力。",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20262001, "fog": true,
+            "weather": "clear", "barrages": 2,
+            "player": {"infantry_rifle": 2, "light_tank": 1},
+            "enemy": {"infantry_rifle": 3, "infantry_at": 1}
+          }
+        },
+        {
+          "id": "c2_2",
+          "name": "2-2 反装甲",
+          "brief": "敌军坦克群来袭！反坦克组正面拦截，工兵布设雷场迟滞，步兵侧翼包抄。",
+          "config": {
+            "tutorial": false, "random_map": false, "seed": 20262002, "fog": true,
+            "weather": "clear", "barrages": 2,
+            "player": {"infantry_rifle": 3, "infantry_at": 1, "engineer": 1},
+            "enemy": {"light_tank": 2, "infantry_rifle": 2}
+          }
+        },
+        {
+          "id": "c2_3",
+          "name": "2-3 炮火支援",
+          "brief": "进攻敌军野战工事。按B键呼叫炮火支援（4次）：标记区域，3秒后炮弹覆盖。",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20262003, "fog": true,
+            "weather": "clear", "barrages": 4,
+            "player": {"infantry_rifle": 3, "infantry_mg": 1},
+            "enemy": {"infantry_rifle": 4, "infantry_mg": 1, "infantry_mortar": 1}
+          }
+        },
+        {
+          "id": "c2_4",
+          "name": "2-4 城市攻坚",
+          "brief": "巷战：建筑阻挡视线与载具通行。步兵逐屋争夺，机枪封锁街道，工兵爆破开路。",
+          "config": {
+            "tutorial": false, "random_map": false, "seed": 20262004, "fog": true,
+            "weather": "fog", "barrages": 3,
+            "player": {"infantry_rifle": 4, "infantry_mg": 1, "engineer": 1},
+            "enemy": {"infantry_rifle": 4, "infantry_mg": 2}
+          }
+        },
+        {
+          "id": "c2_5",
+          "name": "2-5 补给之路",
+          "brief": "护送补给车队穿越敌占区。补给车没有武装——派步兵护航，警惕敌方坦克增援！",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20262005, "fog": true,
+            "weather": "rain", "barrages": 2,
+            "player": {"infantry_rifle": 3, "infantry_mg": 1, "supply_truck": 1},
+            "enemy": {"infantry_rifle": 3, "infantry_at": 1},
+            "reinforcements": [
+              {"at": 110.0, "team": 1, "tile": [36, 12], "units": {"light_tank": 1, "infantry_rifle": 1}}
+            ]
+          }
+        },
+        {
+          "id": "c2_6",
+          "name": "2-6 全面突破",
+          "brief": "全营突击敌军主防线！步坦炮协同，补给车随行——突破这里，你就是团长！",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20262006, "fog": true,
+            "weather": "clear", "barrages": 3,
+            "player": {"infantry_rifle": 3, "infantry_mg": 1, "infantry_mortar": 1, "infantry_at": 1, "light_tank": 1, "supply_truck": 1},
+            "enemy": {"infantry_rifle": 4, "infantry_mg": 2, "infantry_mortar": 1, "infantry_at": 1, "light_tank": 1, "medium_tank": 1}
+          }
+        }
+      ]
+    },
+    {
+      "id": "ch3",
+      "name": "第三章 · 装甲旅长",
+      "rank_required": 4,
+      "missions": [
+        {
+          "id": "c3_1",
+          "name": "3-1 装甲锋芒",
+          "brief": "侦察车与轻坦组成先锋群，高速穿插敌后，切断敌方前哨补给站。",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20263001, "fog": true,
+            "weather": "clear", "barrages": 2, "air_support": true,
+            "player": {"recon_car": 1, "light_tank": 2, "apc": 1, "infantry_rifle": 2},
+            "enemy": {"infantry_rifle": 3, "infantry_mg": 2, "infantry_at": 1, "light_tank": 1}
+          }
+        },
+        {
+          "id": "c3_2",
+          "name": "3-2 钢铁碰撞",
+          "brief": "遭遇敌军装甲突击群！调遣重型坦克迎头痛击，88mm重炮正面击穿敌军主力。",
+          "config": {
+            "tutorial": false, "random_map": false, "seed": 20263002, "fog": true,
+            "weather": "clear", "barrages": 3, "air_support": true,
+            "player": {"heavy_tank": 1, "medium_tank": 1, "infantry_at": 1, "infantry_rifle": 2},
+            "enemy": {"medium_tank": 2, "light_tank": 2, "infantry_at": 1}
+          }
+        },
+        {
+          "id": "c3_3",
+          "name": "3-3 突破防线",
+          "brief": "敌军依托反坦克壕与坚固工事固守。榴弹炮远距轰击压制，装甲运兵车搭载步兵快速突进。",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20263003, "fog": true,
+            "weather": "rain", "barrages": 4, "air_support": true,
+            "player": {"howitzer": 1, "heavy_tank": 1, "apc": 1, "infantry_rifle": 3, "supply_truck": 1},
+            "enemy": {"infantry_mg": 2, "infantry_mortar": 2, "medium_tank": 1, "infantry_rifle": 3}
+          }
+        },
+        {
+          "id": "c3_4",
+          "name": "3-4 旅级歼灭战",
+          "brief": "装甲旅全军压上！重坦主攻、中坦包抄、炮兵掩护，全歼敌军加强装甲团！",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20263004, "fog": true,
+            "weather": "clear", "barrages": 4, "air_support": true,
+            "player": {"heavy_tank": 1, "medium_tank": 2, "recon_car": 1, "howitzer": 1, "supply_truck": 1},
+            "enemy": {"heavy_tank": 1, "medium_tank": 2, "infantry_at": 2, "infantry_mortar": 1, "infantry_rifle": 3}
+          }
+        }
+      ]
+    },
+    {
+      "id": "ch4",
+      "name": "第四章 · 铁血师长",
+      "rank_required": 5,
+      "missions": [
+        {
+          "id": "c4_1",
+          "name": "4-1 集团突击",
+          "brief": "统领多合成战斗群展开进攻。利用攻击机俯冲扫射敌军集结地，重坦撕开防线裂口。",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20264001, "fog": true,
+            "weather": "clear", "barrages": 4, "air_support": true,
+            "player": {"heavy_tank": 2, "medium_tank": 2, "howitzer": 1, "apc": 1, "supply_truck": 1},
+            "enemy": {"heavy_tank": 1, "medium_tank": 3, "infantry_at": 2, "infantry_mg": 2}
+          }
+        },
+        {
+          "id": "c4_2",
+          "name": "4-2 空地协同",
+          "brief": "呼叫攻击机与侦察机展开持续空中打击，步兵与战车顺势收割溃散敌军。",
+          "config": {
+            "tutorial": false, "random_map": false, "seed": 20264002, "fog": true,
+            "weather": "clear", "barrages": 4, "air_support": true,
+            "player": {"recon_car": 1, "medium_tank": 2, "apc": 1, "infantry_rifle": 3, "supply_truck": 1},
+            "enemy": {"heavy_tank": 1, "medium_tank": 2, "infantry_mortar": 2, "infantry_at": 2}
+          }
+        },
+        {
+          "id": "c4_3",
+          "name": "4-3 围城攻坚",
+          "brief": "围攻敌方工业城市。重炮持续轰击敌方街区据点，工兵排雷破障，坦克封锁外围公路。",
+          "config": {
+            "tutorial": false, "random_map": false, "seed": 20264003, "fog": true,
+            "weather": "fog", "barrages": 5, "air_support": true,
+            "player": {"heavy_tank": 1, "howitzer": 2, "engineer": 1, "infantry_rifle": 3, "supply_truck": 1},
+            "enemy": {"medium_tank": 2, "infantry_mg": 3, "infantry_at": 2, "infantry_mortar": 1}
+          }
+        },
+        {
+          "id": "c4_4",
+          "name": "4-4 决胜反击",
+          "brief": "顶住敌军主力反扑！呼叫轰炸机进行毁灭性地毯轰炸，粉碎敌方最后一次集团反击。",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20264004, "fog": true,
+            "weather": "clear", "barrages": 5, "air_support": true,
+            "player": {"heavy_tank": 2, "medium_tank": 2, "howitzer": 1, "supply_truck": 1},
+            "enemy": {"heavy_tank": 2, "medium_tank": 3, "howitzer": 1, "infantry_at": 2}
+          }
+        }
+      ]
+    },
+    {
+      "id": "ch5",
+      "name": "第五章 · 决战军长",
+      "rank_required": 6,
+      "missions": [
+        {
+          "id": "c5_1",
+          "name": "5-1 战略反攻",
+          "brief": "统帅全军发起全面战略反攻！全兵种大兵团协同推进，扫荡一切阻挡之敌。",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20265001, "fog": true,
+            "weather": "clear", "barrages": 5, "air_support": true,
+            "player": {"heavy_tank": 2, "medium_tank": 2, "howitzer": 1, "recon_car": 1, "supply_truck": 1},
+            "enemy": {"heavy_tank": 2, "medium_tank": 3, "howitzer": 1, "infantry_at": 2}
+          }
+        },
+        {
+          "id": "c5_2",
+          "name": "5-2 命运交汇",
+          "brief": "暴风雨夜中遭遇敌方精锐禁卫军！视野严重受限，必须依靠近距离装甲冲撞与步兵刺刀战破局。",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20265002, "fog": true,
+            "weather": "night", "barrages": 5, "air_support": false,
+            "player": {"heavy_tank": 2, "apc": 2, "infantry_rifle": 3, "supply_truck": 1},
+            "enemy": {"heavy_tank": 2, "medium_tank": 2, "infantry_at": 3, "infantry_mg": 2}
+          }
+        },
+        {
+          "id": "c5_3",
+          "name": "5-3 终极突破",
+          "brief": "突破敌军最后防线堡垒群。空地一体立体作战：重炮轰击、空军投弹、重型战车正面碾压！",
+          "config": {
+            "tutorial": false, "random_map": false, "seed": 20265003, "fog": true,
+            "weather": "clear", "barrages": 6, "air_support": true,
+            "player": {"heavy_tank": 2, "medium_tank": 2, "howitzer": 2, "supply_truck": 1},
+            "enemy": {"heavy_tank": 2, "medium_tank": 3, "howitzer": 2, "infantry_at": 3}
+          }
+        },
+        {
+          "id": "c5_4",
+          "name": "5-4 胜利终章",
+          "brief": "最终总攻！直捣敌军最高司令部核心阵地，消灭一切抵抗，赢得整场战争的彻底胜利！",
+          "config": {
+            "tutorial": false, "random_map": true, "seed": 20265004, "fog": true,
+            "weather": "clear", "barrages": 6, "air_support": true,
+            "player": {"heavy_tank": 3, "medium_tank": 2, "howitzer": 2, "recon_car": 1, "supply_truck": 1},
+            "enemy": {"heavy_tank": 3, "medium_tank": 4, "howitzer": 2, "infantry_at": 4}
+          }
+        }
+      ]
+    }
+  ]
+}

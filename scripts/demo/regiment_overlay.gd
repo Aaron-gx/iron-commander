@@ -1,0 +1,864 @@
+extends Control
+
+var battle: Node3D
+var status: Label
+var objective: Label
+var selection: Label
+var orders: Label
+var pause_button: Button
+var result: Label
+var mode_button: OptionButton
+var guard_button: Button
+var roster: VBoxContainer
+var team_name: LineEdit
+var roster_scroll: ScrollContainer
+var tablet: PanelContainer
+var tablet_text: RichTextLabel
+var tablet_shade: ColorRect
+var tablet_tween: Tween
+var multi_select: CheckButton
+var range_visible:=true
+var mission: Label
+var _roster_revision:=-1
+var _roster_time:=0.0
+var _last_status_ms:=-1000
+var _team_buttons: Array[Button]=[]
+var minimap := Rect2()
+var _map_image: ImageTexture
+var _company_buttons: Array[Button] = []
+var _formation_status: Array[Dictionary]=[]
+var victory_layer: ColorRect
+var victory_shown:=false
+var tablet_map: Control
+var kind_filter: OptionButton
+var filter_kinds: Array=[]
+var support_menu: OptionButton
+var credits: Label
+var possess_button: Button
+var roster_page:=0
+var expanded_companies: Dictionary={}
+var leader_labels: Array[Dictionary]=[]
+var route_confirm: Button
+var route_cancel: Button
+var resource_status: Label
+var report_panel: PanelContainer
+var report_text: RichTextLabel
+var report_revision:=-1
+var minimap_batch=preload("res://scripts/demo/marker_batch.gd").new()
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var markers:=preload("res://scripts/demo/unit_markers.gd").new()
+	markers.name="UnitMarkers"
+	markers.battle=battle
+	add_child(markers)
+	var theme_res:=Theme.new()
+	theme_res.default_font_size=16
+	for state in ["normal","hover","pressed","focus"]:
+		var style:=StyleBoxFlat.new()
+		style.bg_color=Color("35493f") if state=="pressed" else Color("253034")
+		style.border_color=Color("668b7b")
+		style.set_border_width_all(1)
+		style.set_content_margin_all(6)
+		theme_res.set_stylebox(state,"Button",style)
+	theme=theme_res
+	var top:=_panel()
+	top.name="CompactTop"
+	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top.offset_bottom=44
+	add_child(top)
+	var row:=HBoxContainer.new()
+	row.add_theme_constant_override("separation",18)
+	top.add_child(row)
+	status=_label("",17)
+	status.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	status.autowrap_mode=TextServer.AUTOWRAP_OFF
+	status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(status)
+	objective=_label("",16)
+	objective.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	objective.autowrap_mode=TextServer.AUTOWRAP_OFF
+	objective.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(objective)
+	credits=_label("",16)
+	credits.custom_minimum_size.x=215
+	row.add_child(credits)
+	_button(row,"态势平板", "我军 / 敌军人数、伤亡、任务、武器与系统状态",toggle_tablet)
+	pause_button=_button(row,"暂停","暂停或恢复（P）",func():battle.paused=not battle.paused)
+	var bottom:=_panel()
+	bottom.name="CompactBottom"
+	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom.offset_top=-105
+	add_child(bottom)
+	var box:=VBoxContainer.new()
+	bottom.add_child(box)
+	var summary:=HBoxContainer.new()
+	box.add_child(summary)
+	selection=_label("",15)
+	selection.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	selection.autowrap_mode=TextServer.AUTOWRAP_OFF
+	selection.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	summary.add_child(selection)
+	orders=_label("",14)
+	orders.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	orders.autowrap_mode=TextServer.AUTOWRAP_OFF
+	orders.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	summary.add_child(orders)
+	var commands:=HFlowContainer.new()
+	commands.add_theme_constant_override("h_separation",5)
+	box.add_child(commands)
+	_button(commands,"全军","Ctrl+A 选择全部我军",func():battle.select_company(-1))
+	for i in 5:
+		var index: int=i
+		_company_buttons.append(_button(commands,"中部%d连"%(i+1),"只选择当前战区的连队；Shift追加选择",func():battle.select_company(index,_additive())))
+	_button(commands,"同班","扩选为同班",func():battle.select_organization("squad"))
+	_button(commands,"同排","扩选为同排",func():battle.select_organization("platoon"))
+	possess_button=_button(commands,"接管 / F","单选友军后接管。WASD移动；鼠标瞄准；左键操作武器或支援；右键瞄具；Esc/Tab返回。车辆A/D转向。",func():
+		if battle.selected.size()==1: battle.possession.enter(battle.selected[0]))
+	var formation:=OptionButton.new()
+	for text in ["横队","纵队","楔形"]: formation.add_item(text)
+	formation.item_selected.connect(func(index: int):battle.formation=index)
+	commands.add_child(formation)
+	mode_button=OptionButton.new()
+	mode_button.add_item("强制移动")
+	mode_button.add_item("推进并还击")
+	mode_button.item_selected.connect(func(index: int):battle.set_order_mode("move" if index==0 else "attack"))
+	commands.add_child(mode_button)
+	guard_button=_button(commands,"警戒","原地交战",func():battle.stop_selected())
+	_button(commands,"休整治疗","停止作战，等待医疗兵治疗",func():battle.rest_selected())
+	_button(commands,"撤回","返回集结地",func():battle.retreat_selected())
+	_button(commands,"规划路线","连续设置路标",func():battle.begin_route_plan())
+	route_confirm=_button(commands,"确认路线","执行已规划路线",func():battle.commit_route_plan())
+	route_cancel=_button(commands,"取消路线","放弃本次规划",func():battle.cancel_route_plan())
+	_button(commands,"编组列表","折叠 / 展开左侧分队",func():roster_scroll.get_parent().visible=not roster_scroll.get_parent().visible)
+	_button(commands,"装备 / 弹药","离开战局进入模型库",func():get_tree().change_scene_to_file("res://scenes/demo/arsenal_showcase.tscn"))
+	_button(commands,"说明","作战帮助",_show_briefing)
+	var performance:=CheckButton.new()
+	performance.text="流畅"
+	performance.button_pressed=true
+	performance.toggled.connect(func(enabled: bool):battle.set_performance_mode(enabled))
+	commands.add_child(performance)
+	var music:=CheckButton.new()
+	music.text="音乐"
+	music.button_pressed=true
+	music.toggled.connect(func(enabled: bool):battle.soundscape.set_music(enabled))
+	commands.add_child(music)
+	var effects:=CheckButton.new()
+	effects.text="音效"
+	effects.button_pressed=true
+	effects.toggled.connect(func(enabled: bool):battle.soundscape.set_effects(enabled))
+	commands.add_child(effects)
+	_button(commands,"重开","重新开局",func():get_tree().reload_current_scene())
+	var support:=OptionButton.new()
+	support_menu=support
+	support.add_item("火力 / 航空 / 工事")
+	for key in battle.SUPPORT: support.add_item(battle.SUPPORT[key].name)
+	support.item_selected.connect(func(index: int):
+		if index>0: battle.arm_support(battle.SUPPORT.keys()[index-1])
+		support.select(0))
+	commands.add_child(support)
+	var ranges:=CheckButton.new()
+	ranges.text="战术范围"
+	ranges.button_pressed=true
+	ranges.tooltip_text="单位射程、据点、航空落点与作用范围"
+	ranges.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	ranges.offset_left=-215
+	ranges.offset_top=-330
+	ranges.offset_right=-10
+	ranges.offset_bottom=-290
+	ranges.toggled.connect(func(enabled: bool):range_visible=enabled;queue_redraw())
+	add_child(ranges)
+	_build_roster()
+	_build_tablet()
+	result=_label("",23)
+	result.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	result.offset_top=57
+	result.offset_left=-400
+	result.offset_right=400
+	result.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	add_child(result)
+	mission=_label("",16)
+	mission.position=Vector2(250,55)
+	mission.size=Vector2(650,80)
+	add_child(mission)
+	_build_map_image()
+	var sector_bar:=HBoxContainer.new()
+	sector_bar.position=Vector2(250,142)
+	add_child(sector_bar)
+	for sector in 3:
+		var index: int=sector
+		_button(sector_bar,["中部部队","北部部队","南部部队"][sector],"选择并定位该战区部队",func():
+			battle.select_sector(index)
+			var center:=Vector3.ZERO
+			for id in battle.squads.size():
+				var u: Dictionary=battle.squads[id]
+				if u.alive and u.allied and u.get("sector",0)==index:
+					center+=u.node.position
+			if not battle.selected.is_empty():
+				center/=battle.selected.size()
+				var camera:=get_viewport().get_camera_3d()
+				camera.position=center+Vector3(0,700,800)
+				camera.look_at(center)
+			battle._refresh_selection())
+	var request:=OptionButton.new()
+	request.add_item("基地征调")
+	for kind in ["apc","tank","attack_plane","supply"]:
+		request.add_item(battle.SPECS[kind].name)
+		request.set_item_tooltip(request.item_count-1,str(battle.economy.COSTS[kind]))
+	request.item_selected.connect(func(index: int):
+		if index>0: battle.economy.requisition(["apc","tank","attack_plane","supply"][index-1])
+		request.select(0))
+	sector_bar.add_child(request)
+	resource_status=_label("",16)
+	resource_status.position=Vector2(250,184)
+	resource_status.size=Vector2(750,30)
+	resource_status.autowrap_mode=TextServer.AUTOWRAP_OFF
+	add_child(resource_status)
+	_build_reports()
+
+
+func _build_reports() -> void:
+	report_panel=_panel()
+	report_panel.name="BattleReports"
+	report_panel.anchor_left=1
+	report_panel.anchor_right=1
+	report_panel.anchor_bottom=1
+	report_panel.offset_left=-330
+	report_panel.offset_right=-12
+	report_panel.offset_top=220
+	report_panel.offset_bottom=-340
+	report_panel.mouse_filter=Control.MOUSE_FILTER_STOP
+	report_panel.mouse_force_pass_scroll_events=false
+	add_child(report_panel)
+	move_child(report_panel,tablet_shade.get_index())
+	var column:=VBoxContainer.new()
+	report_panel.add_child(column)
+	var heading:=HBoxContainer.new()
+	column.add_child(heading)
+	var title:=_label("战报 · 最新在上",16)
+	title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	heading.add_child(title)
+	_button(heading,"收起 / 展开","显示或收起右侧战报",func():
+		report_text.visible=not report_text.visible
+		report_panel.anchor_bottom=1 if report_text.visible else 0
+		report_panel.offset_bottom=-340 if report_text.visible else 262)
+	report_text=RichTextLabel.new()
+	report_text.name="ReportEntries"
+	report_text.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	report_text.add_theme_font_size_override("normal_font_size",14)
+	report_text.mouse_filter=Control.MOUSE_FILTER_STOP
+	report_text.mouse_force_pass_scroll_events=false
+	report_text.selection_enabled=true
+	column.add_child(report_text)
+
+
+func _panel() -> PanelContainer:
+	var panel:=PanelContainer.new()
+	var style:=StyleBoxFlat.new()
+	style.bg_color=Color(0.055,0.08,0.085,0.92)
+	style.set_content_margin_all(7)
+	panel.add_theme_stylebox_override("panel",style)
+	return panel
+
+
+func _build_roster() -> void:
+	var panel:=_panel()
+	panel.name="TaskRoster"
+	panel.position=Vector2(10,80)
+	panel.size=Vector2(226,400)
+	add_child(panel)
+	roster_scroll=ScrollContainer.new()
+	roster_scroll.custom_minimum_size=Vector2(212,380)
+	roster_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(roster_scroll)
+	roster=VBoxContainer.new()
+	roster.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	roster_scroll.add_child(roster)
+	_rebuild_roster()
+
+
+func _rebuild_roster() -> void:
+	var draft:=team_name.text if is_instance_valid(team_name) else ""
+	_team_buttons.clear()
+	leader_labels.clear()
+	_formation_status.clear()
+	for child in roster.get_children():
+		roster.remove_child(child)
+		child.queue_free()
+	var tabs:=HBoxContainer.new()
+	roster.add_child(tabs)
+	_button(tabs,"任务分队","自定义编组",func():roster_page=0;_rebuild_roster())
+	_button(tabs,"连队编制","连、排、班与配属车辆",func():roster_page=1;_rebuild_roster())
+	var multi_on:=is_instance_valid(multi_select) and multi_select.button_pressed
+	multi_select=CheckButton.new()
+	multi_select.text="多选分队"
+	multi_select.button_pressed=multi_on
+	roster.add_child(multi_select)
+	var filter:=OptionButton.new()
+	kind_filter=filter
+	filter.add_item("按兵种选择…")
+	var kinds: Array=["artillery"]+battle.SPECS.keys()
+	filter_kinds=kinds
+	for kind in kinds:
+		var count:=0
+		for unit in battle.squads:
+			if unit.alive and unit.allied and (unit.kind==kind or kind=="artillery" and unit.kind in battle.INDIRECT): count+=1
+		filter.add_item(("炮兵群" if kind=="artillery" else battle.SPECS[kind].name)+" · %d"%count)
+	filter.item_selected.connect(func(index: int):
+		if index>0: battle.select_kind(kinds[index-1],_additive())
+		filter.select(0))
+	roster.add_child(filter)
+	team_name=LineEdit.new()
+	team_name.placeholder_text="分队名称（可选）"
+	team_name.max_length=16
+	team_name.text=draft
+	roster.add_child(team_name)
+	team_name.visible=roster_page==0
+	var save_group:=_button(roster,"＋ 保存当前选择","把当前士兵建立为可一键选择的分队",func():
+		battle.save_task_group(team_name.text)
+		_rebuild_roster())
+	save_group.visible=roster_page==0
+	for i in battle.task_groups.size():
+		if roster_page!=0: continue
+		var index: int=i
+		var group: Dictionary=battle.task_groups[i]
+		var alive:=0
+		for id in group.members:
+			if battle.squads[id].alive: alive+=1
+		var row:=HBoxContainer.new()
+		roster.add_child(row)
+		var choose:=_button(row,"%s  %d/%d"%[group.name,alive,group.members.size()],"点击选择，队长 #%d"%(group.leader+1),func():battle.select_task_group(index,_additive()))
+		choose.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_team_buttons.append(choose)
+		_formation_controls(roster,group.members)
+		_button(row,"×","解散编组，不删除士兵",func():battle.dissolve_group(index);_rebuild_roster())
+		var autonomy:=CheckButton.new()
+		autonomy.text="队长协同 · #%d"%(group.leader+1)
+		autonomy.button_pressed=group.autonomy
+		autonomy.toggled.connect(func(enabled: bool):group.autonomy=enabled)
+		roster.add_child(autonomy)
+		autonomy.text="跟随队长" 
+		autonomy.tooltip_text="下达分队命令后，掉队成员自动跟进并共享可攻击目标；休整、警戒、炮兵阵地与玩家接管优先。"
+		var leader_state:=_label("",12)
+		roster.add_child(leader_state)
+		leader_labels.append({"label":leader_state,"group":group})
+	if roster_page==1: roster.add_child(_label(battle.SECTOR_NAMES[battle.active_sector]+"编制 · 排 / 班",14))
+	for company in 6:
+		if roster_page!=1: continue
+		var company_id:=company
+		var company_row:=HBoxContainer.new()
+		roster.add_child(company_row)
+		var attachments:=0
+		for unit in battle.squads:
+			if unit.alive and unit.allied and unit.company==company and unit.get("sector",0)==battle.active_sector and not unit.kind in battle.Models.INFANTRY: attachments+=1
+		_button(company_row,"%s%d连 · 车炮%d"%[battle.SECTOR_NAMES[battle.active_sector],company+1,attachments],"只选择当前战区连队，包括配属车辆",func():battle.select_company(company_id,_additive()))
+		_button(company_row,"−" if expanded_companies.has(company) else "+","展开或收起排班",func():
+			if expanded_companies.has(company_id): expanded_companies.erase(company_id)
+			else: expanded_companies[company_id]=true
+			_rebuild_roster())
+		if not expanded_companies.has(company): continue
+		for platoon in 4:
+			var c:=company
+			var p:=platoon
+			var members: Array=battle.organization_members(c,p)
+			if members.is_empty(): continue
+			_button(roster,"%d连 · %d排"%[c+1,p+1],"选择此排的存活士兵",func():
+				if not _additive(): battle.selected.clear()
+				for id in battle.squads.size():
+					var u: Dictionary=battle.squads[id]
+					if u.alive and u.allied and u.company==c and u.platoon==p and u.get("sector",0)==battle.active_sector and not battle.selected.has(id): battle.selected.append(id)
+				battle._refresh_selection())
+			_formation_controls(roster,members)
+			var squad_row:=HBoxContainer.new()
+			roster.add_child(squad_row)
+			for squad_index in (5 if company==5 and platoon==0 else 3):
+				var s: int=squad_index
+				var squad_members: Array=battle.organization_members(c,p,s)
+				if squad_members.is_empty(): continue
+				var squad_box:=VBoxContainer.new()
+				squad_row.add_child(squad_box)
+				_button(squad_box,"%d班"%(s+1),"选择此班的独立士兵",func():_select_roster_squad(c,p,s))
+				_button(squad_box,"休整","只休整本班",func():battle.order_members(squad_members,true))
+				_button(squad_box,"恢复","只恢复本班",func():battle.order_members(squad_members,false))
+				var squad_status:=_label("",11)
+				squad_box.add_child(squad_status)
+				_formation_status.append({"label":squad_status,"members":squad_members,"compact":true,"org":battle.squads[squad_members[0]].org})
+	_roster_revision=battle.groups_revision
+
+
+func _build_tablet() -> void:
+	tablet_shade=ColorRect.new()
+	tablet_shade.name="TabletModalShade"
+	tablet_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	tablet_shade.color=Color(0.01,0.015,0.02,0.14)
+	tablet_shade.mouse_filter=Control.MOUSE_FILTER_STOP
+	tablet_shade.mouse_force_pass_scroll_events=false
+	add_child(tablet_shade)
+	tablet=_panel()
+	tablet.name="SituationTablet"
+	tablet.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	tablet.offset_left=-600
+	tablet.offset_right=600
+	tablet.offset_top=-400
+	tablet.offset_bottom=400
+	tablet.mouse_force_pass_scroll_events=false
+	var frame:=StyleBoxTexture.new()
+	frame.texture=load("res://assets/ui/rugged_tablet_render.png")
+	frame.set_content_margin(SIDE_LEFT,110)
+	frame.set_content_margin(SIDE_RIGHT,110)
+	frame.set_content_margin(SIDE_TOP,110)
+	frame.set_content_margin(SIDE_BOTTOM,110)
+	tablet.add_theme_stylebox_override("panel",frame)
+	tablet_shade.add_child(tablet)
+	var box:=VBoxContainer.new()
+	tablet.add_child(box)
+	var head:=HBoxContainer.new()
+	box.add_child(head)
+	var label:=_label("全息指挥",23)
+	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	head.add_child(label)
+	_button(head,"关闭","Esc 返回战场",close_tablet)
+	var status_bar:=_label("战术链路 / 实时可见目标",16)
+	status_bar.modulate=Color("8bb6a9")
+	box.add_child(status_bar)
+	var body:=HBoxContainer.new()
+	body.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation",22)
+	box.add_child(body)
+	tablet_map=preload("res://scripts/demo/holographic_map_3d.gd").new()
+	tablet_map.battle=battle
+	tablet_map.custom_minimum_size=Vector2(530,440)
+	tablet_map.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	body.add_child(tablet_map)
+	tablet_text=RichTextLabel.new()
+	tablet_text.bbcode_enabled=true
+	tablet_text.add_theme_constant_override("table_h_separation",48)
+	tablet_text.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	tablet_text.custom_minimum_size=Vector2(415,440)
+	tablet_text.mouse_force_pass_scroll_events=false
+	body.add_child(tablet_text)
+	var home:=_label("安全连接 / 战地指挥系统 / 实时态势",16)
+	home.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(home)
+	tablet_shade.hide()
+	tablet.hide()
+
+
+func toggle_tablet() -> void:
+	if battle.ui_modal:
+		close_tablet()
+		return
+	battle.ui_modal=true
+	battle.dragging=false
+	tablet_shade.show()
+	tablet.show()
+	tablet.pivot_offset=tablet.size*0.5
+	tablet.scale=Vector2(0.88,0.88)
+	tablet.modulate.a=0
+	if tablet_tween: tablet_tween.kill()
+	tablet_tween=create_tween().set_parallel(true)
+	tablet_tween.tween_property(tablet,"scale",Vector2.ONE,0.24).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tablet_tween.tween_property(tablet,"modulate:a",1.0,0.2)
+	_update_tablet()
+
+
+func close_tablet() -> void:
+	if tablet_tween: tablet_tween.kill()
+	tablet_tween=create_tween().set_parallel(true)
+	tablet_tween.tween_property(tablet,"scale",Vector2(0.94,0.94),0.16)
+	tablet_tween.tween_property(tablet,"modulate:a",0.0,0.16)
+	tablet_tween.finished.connect(func():
+		tablet.hide()
+		tablet_shade.hide()
+		battle.ui_modal=false)
+
+
+func _update_tablet() -> void:
+	if tablet==null or not tablet.visible: return
+	tablet_map.queue_redraw()
+	var allies: Dictionary=battle.force_stats(true)
+	var text:="[color=#75eadb][b]我军兵力[/b][/color]\n"
+	text+="步兵 %d    车辆 %d\n伤员 %d    损失 %d\n\n"%[allies.infantry,allies.vehicles,allies.wounded,allies.lost]
+	text+="[color=#ffb47f][b]敌军情报[/b][/color]\n实时目标 %d\n敌军总兵力 未知\n\n"%battle.visible_contacts.size()
+	text+="[b]无人机侦察[/b] %s\n"%("剩余 %.0f 秒"%maxf(0,battle.recon_until-battle.elapsed) if battle.recon_until>battle.elapsed else "待命")
+	text+="[b]支援点[/b] %.0f\n\n"%battle.support_points
+	text+="[b]据点[/b]\n"
+	for point in battle.objectives: text+="%s %02d/30 秒 %s\n"%[point.name,point.progress,"已控制" if point.owner else "争夺中" if point.contested else "未控制"]
+	text+="\n[b]支援网络[/b]\n"
+	for key in ["uav","fighter","bomber","helicopter"]:
+		var spec: Dictionary=battle.SUPPORT[key]
+		var cooldown:=maxf(0,float(battle.support_cooldowns.get(key,0))-battle.elapsed)
+		text+="%s %d点 %s\n"%[spec.name,spec.cost,"就绪" if cooldown<=0 else "%.0f秒"%cooldown]
+	tablet_text.text=text
+
+
+func _label(text: String, font_size: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", font_size)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return label
+
+
+func _button(parent: Control, text: String, tip: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.tooltip_text = tip
+	button.focus_mode = Control.FOCUS_NONE
+	button.pressed.connect(action)
+	parent.add_child(button)
+	return button
+
+
+func refresh() -> void:
+	if status == null: return
+	if report_text and report_revision!=battle.reports_revision:
+		report_revision=battle.reports_revision
+		var lines: Array=battle.battle_reports.duplicate()
+		lines.reverse()
+		report_text.text="\n\n".join(lines)
+	if resource_status:
+		var stock: Dictionary=battle.economy.stock
+		resource_status.text="粮食 %d   弹药 %d   零件 %d   燃料 %d"%[stock.food,stock.ammo,stock.parts,stock.fuel]
+	route_confirm.disabled=not battle.route_planning or battle.planned_points.is_empty() or not battle.route_preview_valid
+	route_cancel.disabled=not battle.route_planning
+	if battle.outcome!="" and not victory_shown: _show_battle_result()
+	if roster!=null and _roster_revision!=battle.groups_revision: _rebuild_roster()
+	if Time.get_ticks_msec()-_last_status_ms>=200:
+		_last_status_ms=Time.get_ticks_msec()
+		_update_tablet()
+		for entry in leader_labels:
+			var group: Dictionary=entry.group
+			entry.label.text="独立执行命令" if not group.autonomy else "队长 #%d · %s"%[group.leader+1,"待命" if not group.active else "协同 %d 人"%int(group.get("coordinating",0))]
+		var counts: Dictionary={"artillery":0}
+		for unit in battle.squads:
+			if unit.alive and unit.allied:
+				counts[unit.kind]=int(counts.get(unit.kind,0))+1
+				if unit.kind in battle.INDIRECT: counts.artillery+=1
+		if is_instance_valid(kind_filter):
+			for i in filter_kinds.size():
+				var kind: String=filter_kinds[i]
+				kind_filter.set_item_text(i+1,("炮兵群" if kind=="artillery" else battle.SPECS[kind].name)+" · %d"%int(counts.get(kind,0)))
+		for entry in _formation_status:
+			if entry.get("compact",false):
+				var rest:=0
+				var heal:=0
+				for id in entry.members:
+					if battle.squads[id].alive:
+						rest+=1 if battle.squads[id].resting else 0
+						heal+=1 if battle.squads[id].heal_flash>0 else 0
+				entry.label.text="休%d\n治%d"%[rest,heal]
+				var org: Dictionary=battle.organizations[entry.org]
+				if org.has("leader"): entry.label.text="长#%d\n休%d 治%d"%[org.leader+1,rest,heal]
+				entry.label.tooltip_text=battle.members_status(entry.members)
+			else: entry.label.text=battle.members_status(entry.members)
+	for i in mini(_team_buttons.size(),battle.task_groups.size()):
+		var group: Dictionary=battle.task_groups[i]
+		var alive:=0
+		for id in group.members:
+			if battle.squads[id].alive: alive+=1
+		var full:=true
+		for id in group.members:
+			if battle.squads[id].alive and not battle.selected.has(id): full=false
+		_team_buttons[i].modulate=Color("8cf4ba") if full and alive>0 else Color.WHITE
+		_team_buttons[i].text="%s  %d/%d"%[group.name,alive,group.members.size()]
+	status.text = "%02d:%02d  |  我军 %d  |  已侦获 %d · 敌总数未知" % [int(battle.elapsed)/60,int(battle.elapsed)%60,battle.allied_initial-battle.losses,battle.visible_contacts.size()]
+	credits.text="支援点 %.0f"%battle.support_points
+	possess_button.disabled=battle.selected.size()!=1
+	for i in battle.SUPPORT.size():
+		var key: String=battle.SUPPORT.keys()[i]
+		var spec: Dictionary=battle.SUPPORT[key]
+		var cooldown:=maxf(0,float(battle.support_cooldowns.get(key,0))-battle.elapsed)
+		support_menu.set_item_text(i+1,"%s · %d点 · %s"%[spec.name,spec.cost,"可用" if cooldown<=0 else "%.0f秒"%cooldown])
+		support_menu.set_item_disabled(i+1,battle.support_points<spec.cost or cooldown>0)
+	objective.text = "唯一胜利目标：连续控制指挥旗 %02d / 30 秒" % int(battle.capture_seconds)
+	var hp := 0.0
+	var max_hp := 0.0
+	var suppression := 0.0
+	for id in battle.selected:
+		var u: Dictionary = battle.squads[id]
+		hp += u.hp
+		max_hp += u.max_hp
+		suppression += u.suppression
+	selection.text = "%s · 已选 %d    战力 %d%%    压制 %d%%" % [battle.selection_scope(),battle.selected.size(), int(hp / maxf(1, max_hp) * 100), int(suppression / maxi(1, battle.selected.size()) * 100)]
+	var states := {}
+	var holding := 0
+	for id in battle.selected:
+		var unit: Dictionary=battle.squads[id]
+		states[unit.state]=int(states.get(unit.state,0))+1
+		if unit.hold: holding+=1
+	var state_text := ""
+	for state in states: state_text += "%s %d  " % [state,states[state]]
+	if battle.selected.size()==1:
+		var unit: Dictionary=battle.squads[battle.selected[0]]
+		selection.text += ("  |  %d连 · 配属装甲" % [unit.company+1]) if unit.kind=="tank" else ("  |  %d连 %d排 %d班 · %s" % [unit.company+1,unit.platoon+1,(unit.org%3)+1,battle.SPECS[unit.kind].name])
+	orders.text = battle.notice+" · "+state_text
+	orders.tooltip_text=orders.text
+	if mission!=null:
+		mission.text=["建议① 兵种筛选组建炮兵群 → 无人机侦察 → 远程压制", "建议② 清除南桥守军 → 步兵占领30秒 → 建立休整点", "建议③ 南桥休整与补给 → 火力协同夺取指挥旗"][battle.mission_stage]+"\n支援点 %.0f · %s"%[battle.support_points,battle.notice]
+	guard_button.text="警戒中 ✓" if holding>0 and holding==battle.selected.size() else "警戒"
+	guard_button.modulate=Color("8cf4ba") if holding>0 else Color.WHITE
+	mode_button.select(0 if battle.order_mode=="move" else 1)
+	pause_button.text = "继续" if battle.paused else "暂停"
+	result.text = battle.outcome if battle.outcome != "" else "战术暂停" if battle.paused else ""
+	for i in _company_buttons.size():
+		_company_buttons[i].text="%s%d连"%[battle.SECTOR_NAMES[battle.active_sector],i+1]
+		var count := 0
+		for id in battle.selected:
+			if battle.squads[id].company == i and battle.squads[id].get("sector",0)==battle.active_sector: count += 1
+		_company_buttons[i].modulate = Color("91e5b6") if count > 0 else Color.WHITE
+
+
+func _build_map_image() -> void:
+	var image := Image.create(240, 180, false, Image.FORMAT_RGB8)
+	for y in 180:
+		for x in 240:
+			var wx: float = (float(x) / 240 - 0.5) * battle.WORLD_X
+			var wz: float = (float(y) / 180 - 0.5) * battle.WORLD_Z
+			var height: float = battle._terrain_height(wx, wz)
+			var color := Color("54674b").lerp(Color("b4b9a2"), clampf(height / 800, 0, 1))
+			if absf(wx - battle._river_x(wz)) < 120: color = Color("498393")
+			for z in battle.BRIDGES:
+				if absf(wz - z) < 24: color = Color("bbb9a6")
+			image.set_pixel(x, y, color)
+	_map_image = ImageTexture.create_from_image(image)
+
+
+func _map_point(p: Vector3) -> Vector2:
+	return minimap.position + Vector2(p.x / battle.WORLD_X + 0.5, p.z / battle.WORLD_Z + 0.5) * minimap.size
+
+
+func _draw() -> void:
+	if battle == null: return
+	minimap = Rect2(size.x - 217, size.y - 278, 204, 156)
+	draw_rect(Rect2(minimap.position - Vector2(7, 7), minimap.size + Vector2(14, 26)), Color(0.06, 0.09, 0.08, 0.96))
+	if _map_image != null: draw_texture_rect(_map_image, minimap, false)
+	draw_rect(minimap, Color("879b8d"), false, 1)
+	var camera := get_viewport().get_camera_3d()
+	var font := ThemeDB.fallback_font
+	if battle.route_planning:
+		var previous:=Vector2.ZERO
+		var valid:=false
+		for point in battle.route_preview:
+			if camera.is_position_behind(point):
+				valid=false
+				continue
+			var screen:=camera.unproject_position(point+Vector3.UP*6)
+			if valid: draw_line(previous,screen,Color("f5d96b"),2,true)
+			previous=screen
+			valid=true
+		for i in battle.planned_points.size():
+			var point: Vector3=battle.planned_points[i]
+			draw_circle(_map_point(point),4,Color("f5d96b"))
+			if not camera.is_position_behind(point):
+				var screen:=camera.unproject_position(point+Vector3.UP*8)
+				draw_circle(screen,7,Color("f5d96b"),false,2)
+				draw_string(font,screen+Vector2(10,-10),str(i+1),HORIZONTAL_ALIGNMENT_LEFT,-1,18)
+	if range_visible and battle.support_target_mode=="": _draw_ranges(camera)
+	if range_visible: _draw_support_preview(camera)
+	minimap_batch.begin(battle.squads.size())
+	for id in battle.squads.size():
+		var u: Dictionary = battle.squads[id]
+		if not u.alive or not battle.is_visible_to_player(u): continue
+		var color := Color("65d7e6") if u.allied else Color("f68c77")
+		minimap_batch.rect(_map_point(u.node.position),Vector2.ONE*(5 if battle._selection_lookup.has(id) else 3),color)
+		if camera.is_position_behind(u.node.position): continue
+		var p := camera.unproject_position(u.node.position + Vector3.UP * 22)
+		if p.x < 20 or p.x > size.x - 20 or p.y < 50 or p.y > size.y - 112: continue
+		if battle.selected.size()<=12 and battle._selection_lookup.has(id):
+			if u.waypoint < u.path.size():
+				var previous := p
+				for index in range(u.waypoint, u.path.size(), 4):
+					var target: Vector3 = u.path[index]
+					if camera.is_position_behind(target): break
+					var point := camera.unproject_position(target + Vector3.UP * 4)
+					draw_line(previous, point, Color(0.5, 0.94, 0.7, 0.35), 1.0, true)
+					previous = point
+	minimap_batch.draw_to(self)
+	for o in battle.objectives:
+		var point := _map_point(o.pos)
+		draw_rect(Rect2(point - Vector2(4, 4), Vector2(8, 8)), Color("8af3b2") if o.owner else Color("ffcc72"))
+	var camera_point := _map_point(camera.position)
+	draw_circle(camera_point, 7, Color.WHITE, false, 1.0)
+	draw_string(font, minimap.position + Vector2(0, 171), "%.1f × %.1f 千米"%[battle.WORLD_X/1000,battle.WORLD_Z/1000], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("d0ded5"))
+	if battle.dragging:
+		var rect := Rect2(battle._drag_start, battle.drag_end - battle._drag_start).abs()
+		draw_rect(rect, Color(0.3, 0.9, 0.65, 0.10))
+		draw_rect(rect, Color("8cf4ba"), false, 1.0)
+
+
+func _input(event: InputEvent) -> void:
+	if battle.possession!=null and battle.possession.active: return
+	if victory_shown: return
+	if battle.ui_modal:
+		if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+			close_tablet()
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseButton and event.pressed and minimap.has_point(event.position):
+		var uv: Vector2 = (event.position - minimap.position) / minimap.size
+		var p := Vector3((uv.x - 0.5) * battle.WORLD_X, 0, (uv.y - 0.5) * battle.WORLD_Z)
+		p.y = battle.surface_height(p.x, p.z)
+		if battle.route_planning:
+			if event.button_index==MOUSE_BUTTON_LEFT: battle.add_route_point(p)
+			elif event.button_index==MOUSE_BUTTON_RIGHT: battle.commit_route_plan()
+			get_viewport().set_input_as_handled()
+			return
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			if battle.support_target_mode!="":
+				battle.execute_support(p)
+				get_viewport().set_input_as_handled()
+				return
+			var camera := get_viewport().get_camera_3d()
+			camera.position = p + Vector3(-600, 900, 800)
+			camera.look_at(p)
+			camera._clamp_position()
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			battle.issue_order(p, event.shift_pressed,-1,-1,true)
+		get_viewport().set_input_as_handled()
+
+
+func _show_briefing() -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "河谷夺旗战 · 作战简报"
+	dialog.dialog_text = "双方各1266个单位：1200名步兵、66件装备，分布于北、中、南三个战区。\n12处据点：粮食恢复、弹药补充、零件维修、燃料补给；控制军事基地后可用库存征调装备。争夺期间停止产出。\n\n胜利：步兵在指挥旗165米圈内，清除争夺守军后连续控制30秒。中断会重新计时；击溃守军不会提前结束。\n\n默认推进并还击：保持指定目标，受袭时短暂停步反击再继续。姿态自动调整。炮兵停车展开后射击。右键敌人则前往射击位置。\n\n左侧预置迫击炮、重迫击炮、精确射手和医疗分队；兵种菜单显示数量。Shift/Ctrl或多选开关组合编组。全军按钮选择包括车辆在内的所有我军。\n每个编组、排和班均可独立休整或恢复，不受当前全军选择影响。休整、治疗、行军和伤员数持续更新。\n\n航空与工事：选支援后，移动鼠标查看作用圈和十字落点，左键确认。已确认位置保留标记，右下角战术范围开关控制这些显示。\n\n医疗兵治疗150米内脱离伤害5秒的休整伤员，阵亡不可复活。南桥提供休整补给，观察哨提供炮兵观察。\n\nWASD平移、QE升降、中键环视、滚轮缩放、P键暂停，接管步兵时空格跳跃、C蹲伏、R换弹。飞机鼠标只瞄准，A/D转向、W/S油门、Q/E升降，自动保持安全高度。平板隔离镜头输入。\n本关参考现代合成部队分工进行缩编，不对应某国真实完整编制。"
+	dialog.dialog_text+="\n\n战区指挥：先选中部、北部或南部，再用底部连队及左侧排班按钮；按钮显示当前战区。只有全军和主动多选会跨区。\n各班按独立阵位展开，班长协调快慢、阵亡后由存活队员接替。桥梁等狭窄地带缩成纵列，过桥后恢复阵位。占点只派一个突击班进入，其余外围警戒。东侧纵深司令部由预备排守卫。\n右侧战报记录命令、据点争夺与得失、队长接替及每5秒交战汇总，可滚动查阅或收起。"
+	dialog.min_size = Vector2i(700, 600)
+	add_child(dialog)
+	dialog.confirmed.connect(func(): dialog.queue_free())
+	dialog.canceled.connect(func(): dialog.queue_free())
+	dialog.popup_centered()
+
+
+func _select_roster_squad(company: int,platoon: int,squad_index: int) -> void:
+	if not _additive(): battle.selected.clear()
+	for id in battle.organization_members(company,platoon,squad_index):
+		if not battle.selected.has(id): battle.selected.append(id)
+	battle._refresh_selection()
+
+
+func _additive() -> bool:
+	return Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL) or (is_instance_valid(multi_select) and multi_select.button_pressed)
+
+
+func _draw_ranges(camera: Camera3D) -> void:
+	var shown: Dictionary={}
+	for id in battle.selected:
+		var u: Dictionary=battle.squads[id]
+		if battle.selected.size()>12: break
+		if shown.has(u.kind) or not u.alive: continue
+		shown[u.kind]=true
+		var radius: float=150 if u.kind=="medic" else battle.weapon_range(u)
+		if radius<=0: continue
+		_draw_world_circle(camera,u.node.position,radius,Color(0.4,0.9,0.8,0.55))
+		if u.kind in battle.INDIRECT: _draw_world_circle(camera,u.node.position,70,Color(1,0.5,0.25,0.6))
+		if not camera.is_position_behind(u.node.position):
+			var at:=camera.unproject_position(u.node.position+Vector3.UP*32)
+			var count:=0
+			for member in battle.selected:
+				if battle.squads[member].kind==u.kind: count+=1
+			draw_string(ThemeDB.fallback_font,at,"%s %d米 · 已选%d%s"%[battle.SPECS[u.kind].name,int(radius),count,"（代表圈）" if count>1 else ""],HORIZONTAL_ALIGNMENT_LEFT,-1,16,Color("a6ffe0"))
+	for objective in battle.objectives:
+		_draw_world_circle(camera,objective.pos,165,Color(0.3,0.8,1,0.45) if objective.owner else Color(1,0.75,0.3,0.55))
+
+
+func _draw_world_circle(camera: Camera3D,center: Vector3,radius: float,color: Color) -> void:
+	var previous:=Vector2.ZERO
+	var valid:=false
+	for i in 65:
+		var angle:=float(i)*TAU/64
+		var point:=center+Vector3(cos(angle)*radius,0,sin(angle)*radius)
+		point.y=battle.surface_height(point.x,point.z)+4
+		if camera.is_position_behind(point):
+			valid=false
+			continue
+		var screen:=camera.unproject_position(point)
+		if valid and screen.distance_to(previous)<size.x: draw_line(previous,screen,color,1.5,true)
+		previous=screen
+		valid=true
+
+
+func _formation_controls(parent: Control,members: Array) -> void:
+	var label:=_label(battle.members_status(members),12)
+	parent.add_child(label)
+	_formation_status.append({"label":label,"members":members})
+	var row:=HBoxContainer.new()
+	parent.add_child(row)
+	_button(row,"休整","仅命令此编制休整",func():battle.order_members(members,true))
+	_button(row,"恢复","仅结束此编制休整，恢复警戒",func():battle.order_members(members,false))
+
+
+func _draw_tablet_map() -> void:
+	if _map_image==null: return
+	var rect:=Rect2(0,0,410,330)
+	tablet_map.draw_texture_rect(_map_image,rect,false)
+	for unit in battle.squads:
+		if not unit.alive or not battle.is_visible_to_player(unit): continue
+		var uv:=Vector2(unit.node.position.x/battle.WORLD_X+0.5,unit.node.position.z/battle.WORLD_Z+0.5)
+		tablet_map.draw_circle(uv*rect.size,2,Color("79e6ea") if unit.allied else Color("ff8c76"))
+	for point in battle.objectives:
+		var uv:=Vector2(point.pos.x/battle.WORLD_X+0.5,point.pos.z/battle.WORLD_Z+0.5)
+		tablet_map.draw_circle(uv*rect.size,6,Color("f4d682"),false,2)
+	tablet_map.draw_string(ThemeDB.fallback_font,Vector2(0,360),"河谷战区   %.1f × %.1f 千米"%[battle.WORLD_X/1000,battle.WORLD_Z/1000],HORIZONTAL_ALIGNMENT_LEFT,-1,18)
+	tablet_map.draw_string(ThemeDB.fallback_font,Vector2(0,390),"青：我军    红：守军    金：据点",HORIZONTAL_ALIGNMENT_LEFT,-1,16)
+	tablet_map.draw_string(ThemeDB.fallback_font,Vector2(0,425),"指挥旗连续控制：%02d / 30 秒"%battle.capture_seconds,HORIZONTAL_ALIGNMENT_LEFT,-1,18)
+
+
+func _draw_support_preview(camera: Camera3D) -> void:
+	var markers: Array=battle.support_markers.duplicate()
+	if battle.support_target_mode!="" and battle.support_hover!=null:
+		markers.append({"kind":battle.support_target_mode,"target":battle.support_hover})
+	for marker in markers:
+		var color:=Color(1,0.73,0.25,0.85)
+		var radius: float=battle.support_radius(marker.kind)
+		var impacts: Array=battle.support_impacts(marker.kind,marker.target)
+		for impact in impacts:
+			_draw_world_circle(camera,impact,radius,color)
+			if not camera.is_position_behind(impact):
+				var p:=camera.unproject_position(impact)
+				draw_line(p-Vector2(8,0),p+Vector2(8,0),color,2)
+				draw_line(p-Vector2(0,8),p+Vector2(0,8),color,2)
+		if not camera.is_position_behind(marker.target):
+			var p:=camera.unproject_position(marker.target)+Vector2(14,-24)
+			draw_string(ThemeDB.fallback_font,p,"%s · 半径%d米 · 落点%d"%[battle.SUPPORT[marker.kind].name,int(radius),impacts.size()],HORIZONTAL_ALIGNMENT_LEFT,-1,18,color)
+
+
+func _show_battle_result() -> void:
+	victory_shown=true
+	battle.ui_modal=true
+	if tablet_tween: tablet_tween.kill()
+	tablet.hide()
+	tablet_shade.hide()
+	victory_layer=ColorRect.new()
+	victory_layer.name="BattleResult"
+	victory_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	victory_layer.color=Color(0.02,0.04,0.035,0.82)
+	victory_layer.mouse_filter=Control.MOUSE_FILTER_STOP
+	add_child(victory_layer)
+	var center:=CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	victory_layer.add_child(center)
+	var box:=VBoxContainer.new()
+	box.custom_minimum_size=Vector2(760,300)
+	box.add_theme_constant_override("separation",24)
+	center.add_child(box)
+	var title:=_label("作 战 胜 利" if battle.capture_seconds>=30 else "作 战 结 束",58)
+	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	title.modulate=Color("e7d58a")
+	box.add_child(title)
+	var reason:=_label(battle.outcome+"\n用时 %02d:%02d    我军损失 %d    敌军损失 %d"%[int(battle.elapsed)/60,int(battle.elapsed)%60,battle.losses,battle.kills],24)
+	reason.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(reason)
+	var buttons:=HBoxContainer.new()
+	buttons.alignment=BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation",24)
+	box.add_child(buttons)
+	_button(buttons,"重新作战","开始新战局",func():get_tree().reload_current_scene())
+	_button(buttons,"返回主菜单","返回主菜单",func():get_tree().change_scene_to_file("res://scenes/main_menu/main_menu.tscn"))
+	victory_layer.modulate.a=0
+	var tween:=create_tween()
+	tween.tween_property(victory_layer,"modulate:a",1.0,0.65)
+	tween.tween_property(title,"modulate",Color.WHITE,0.6)

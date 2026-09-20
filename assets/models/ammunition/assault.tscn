@@ -1,0 +1,35 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_dj7w3"]
+albedo_color = Color(0.6745098, 0.5568628, 0.2509804, 1)
+roughness = 0.86
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_csp23"]
+top_radius = 0.16
+bottom_radius = 0.16
+height = 1.125
+radial_segments = 12
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_m86o3"]
+albedo_color = Color(0.25882354, 0.29803923, 0.3019608, 1)
+metallic = 0.55
+roughness = 0.86
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_3fsdl"]
+top_radius = 0.0
+bottom_radius = 0.16
+height = 0.51
+radial_segments = 12
+
+[node name="Ammo_assault" type="Node3D" unique_id=717277546]
+metadata/ammo_kind = "assault"
+
+[node name="Body" type="MeshInstance3D" parent="." unique_id=1484870419]
+transform = Transform3D(0, 1, 0, -1, 0, 0, 0, 0, 1, -0.1875, 0, 0)
+material_override = SubResource("StandardMaterial3D_dj7w3")
+mesh = SubResource("CylinderMesh_csp23")
+
+[node name="PointedNose" type="MeshInstance3D" parent="." unique_id=1785021919]
+transform = Transform3D(-4.371139e-08, 1, 0, -1, -4.371139e-08, 0, 0, 0, 1, 0.63, 0, 0)
+material_override = SubResource("StandardMaterial3D_m86o3")
+mesh = SubResource("CylinderMesh_3fsdl")

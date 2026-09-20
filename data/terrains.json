@@ -1,0 +1,110 @@
+{
+  "plain": {
+    "id": "plain",
+    "display_name": "平原",
+    "height": 0,
+    "move_cost_infantry": 1.0,
+    "move_cost_vehicle": 1.0,
+    "defense_bonus_infantry": 0,
+    "defense_bonus_vehicle": 0,
+    "blocks_sight": false,
+    "stealth_bonus": 0.0,
+    "color": "#8FBC5A"
+  },
+  "grass": {
+    "id": "grass",
+    "display_name": "草地",
+    "height": 0,
+    "move_cost_infantry": 1.0,
+    "move_cost_vehicle": 1.0,
+    "defense_bonus_infantry": 0,
+    "defense_bonus_vehicle": 0,
+    "blocks_sight": false,
+    "stealth_bonus": 0.2,
+    "color": "#7FB350"
+  },
+  "forest": {
+    "id": "forest",
+    "display_name": "森林",
+    "height": 0,
+    "move_cost_infantry": 1.5,
+    "move_cost_vehicle": 2.0,
+    "defense_bonus_infantry": 30,
+    "defense_bonus_vehicle": 10,
+    "blocks_sight": true,
+    "stealth_bonus": 0.5,
+    "color": "#3D6B2E"
+  },
+  "hill": {
+    "id": "hill",
+    "display_name": "丘陵",
+    "height": 1,
+    "move_cost_infantry": 1.5,
+    "move_cost_vehicle": 1.5,
+    "defense_bonus_infantry": 20,
+    "defense_bonus_vehicle": 10,
+    "blocks_sight": false,
+    "stealth_bonus": 0.1,
+    "color": "#7A9A5A"
+  },
+  "highland": {
+    "id": "highland",
+    "display_name": "高地",
+    "height": 2,
+    "move_cost_infantry": 2.0,
+    "move_cost_vehicle": 2.0,
+    "defense_bonus_infantry": 30,
+    "defense_bonus_vehicle": 15,
+    "blocks_sight": false,
+    "stealth_bonus": 0.1,
+    "color": "#6E8F52"
+  },
+  "road": {
+    "id": "road",
+    "display_name": "公路",
+    "height": 0,
+    "move_cost_infantry": 0.5,
+    "move_cost_vehicle": 0.5,
+    "defense_bonus_infantry": -10,
+    "defense_bonus_vehicle": -10,
+    "blocks_sight": false,
+    "stealth_bonus": -0.1,
+    "color": "#8A8A8A"
+  },
+  "building": {
+    "id": "building",
+    "display_name": "城镇建筑",
+    "height": 0,
+    "move_cost_infantry": 1.0,
+    "move_cost_vehicle": 3.4028235e38,
+    "defense_bonus_infantry": 50,
+    "defense_bonus_vehicle": 0,
+    "blocks_sight": true,
+    "stealth_bonus": 0.3,
+    "color": "#B0A08A"
+  },
+  "water": {
+    "id": "water",
+    "display_name": "江河深水",
+    "height": 0,
+    "move_cost_infantry": 3.4028235e38,
+    "move_cost_vehicle": 3.4028235e38,
+    "defense_bonus_infantry": -20,
+    "defense_bonus_vehicle": -20,
+    "blocks_sight": false,
+    "stealth_bonus": -0.2,
+    "color": "#236488"
+  },
+  "bridge": {
+    "id": "bridge",
+    "display_name": "战备公路大桥",
+    "height": 0,
+    "move_cost_infantry": 0.5,
+    "move_cost_vehicle": 0.5,
+    "defense_bonus_infantry": -10,
+    "defense_bonus_vehicle": -10,
+    "blocks_sight": false,
+    "stealth_bonus": -0.1,
+    "color": "#475569"
+  }
+}

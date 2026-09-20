@@ -1,0 +1,71 @@
+{
+  "name": "边境战争 · 边境战役",
+  "description": "指挥你的部队向东推进，夺取工业城、前线机场，最终攻克红枫要塞与敌军司令部。",
+  "turn_limit": 20,
+  "map_size": [1600, 900],
+  "victory": {
+    "capture": ["fortress", "ehq"],
+    "message": "敌军司令部陷落，边境战争胜利结束！"
+  },
+  "defeat": {
+    "lose_hq": true,
+    "message": "大本营失守，部队溃散……"
+  },
+  "regions": [
+    {"id": "hq", "name": "西部大本营", "type": "hq", "pos": [140, 450], "owner": 0, "supply_value": 20, "victory_points": 0, "defense_bonus": 1.3, "seed": 30001},
+    {"id": "bridge", "name": "大桥镇", "type": "junction", "pos": [380, 300], "owner": 0, "supply_value": 0, "victory_points": 0, "defense_bonus": 1.0, "seed": 30002},
+    {"id": "village", "name": "前沿村庄", "type": "field", "pos": [380, 620], "owner": 0, "supply_value": 0, "victory_points": 0, "defense_bonus": 1.1, "seed": 30003},
+    {"id": "cross", "name": "十字路口", "type": "junction", "pos": [640, 460], "owner": -1, "supply_value": 0, "victory_points": 0, "defense_bonus": 1.0, "seed": 30004},
+    {"id": "forest", "name": "密林高地", "type": "field", "pos": [640, 720], "owner": -1, "supply_value": 0, "victory_points": 0, "defense_bonus": 1.2, "seed": 30005},
+    {"id": "city", "name": "工业城", "type": "city", "pos": [880, 380], "owner": 1, "supply_value": 15, "victory_points": 2, "defense_bonus": 1.3, "seed": 30006},
+    {"id": "river_town", "name": "河畔小镇", "type": "city", "pos": [880, 660], "owner": 1, "supply_value": 0, "victory_points": 1, "defense_bonus": 1.2, "seed": 30007},
+    {"id": "airfield", "name": "前线机场", "type": "airfield", "pos": [1120, 520], "owner": 1, "supply_value": 10, "victory_points": 2, "defense_bonus": 1.1, "seed": 30008},
+    {"id": "fortress", "name": "红枫要塞", "type": "fortress", "pos": [1330, 300], "owner": 1, "supply_value": 0, "victory_points": 3, "defense_bonus": 1.5, "seed": 30009},
+    {"id": "ehq", "name": "敌军司令部", "type": "hq", "pos": [1460, 640], "owner": 1, "supply_value": 20, "victory_points": 5, "defense_bonus": 1.3, "seed": 30010}
+  ],
+  "connections": [
+    {"from": "hq", "to": "bridge", "type": "highway", "capacity": 10},
+    {"from": "hq", "to": "village", "type": "dirt_road", "capacity": 6},
+    {"from": "bridge", "to": "cross", "type": "highway", "capacity": 10},
+    {"from": "village", "to": "cross", "type": "dirt_road", "capacity": 6},
+    {"from": "bridge", "to": "city", "type": "highway", "capacity": 10},
+    {"from": "village", "to": "river_town", "type": "dirt_road", "capacity": 6},
+    {"from": "cross", "to": "city", "type": "dirt_road", "capacity": 6},
+    {"from": "cross", "to": "forest", "type": "dirt_road", "capacity": 6},
+    {"from": "forest", "to": "river_town", "type": "dirt_road", "capacity": 6},
+    {"from": "city", "to": "river_town", "type": "highway", "capacity": 10},
+    {"from": "city", "to": "fortress", "type": "highway", "capacity": 10},
+    {"from": "river_town", "to": "airfield", "type": "dirt_road", "capacity": 6},
+    {"from": "airfield", "to": "fortress", "type": "highway", "capacity": 10},
+    {"from": "fortress", "to": "ehq", "type": "highway", "capacity": 10},
+    {"from": "airfield", "to": "ehq", "type": "highway", "capacity": 10}
+  ],
+  "player": {
+    "groups": [
+      {"id": "g1", "name": "第1步兵营", "region": "hq", "units": ["infantry_rifle", "infantry_rifle", "infantry_rifle", "infantry_mg", "infantry_mortar", "infantry_at"]}
+    ],
+    "reinforcements": [
+      {"turn": 3, "region": "hq", "units": ["engineer", "supply_truck"]},
+      {"turn": 5, "region": "hq", "units": ["light_tank"]},
+      {"turn": 8, "region": "hq", "units": ["medium_tank", "infantry_mg"]}
+    ]
+  },
+  "enemy": {
+    "garrisons": {
+      "city": ["infantry_rifle", "infantry_rifle", "infantry_mg"],
+      "river_town": ["infantry_rifle", "infantry_at"],
+      "airfield": ["infantry_rifle", "infantry_rifle", "infantry_mg", "infantry_mortar"],
+      "fortress": ["infantry_rifle", "infantry_rifle", "infantry_mg", "infantry_at", "light_tank"],
+      "ehq": ["infantry_rifle", "infantry_mg"]
+    },
+    "groups": [
+      {"id": "e1", "name": "敌第2步兵团", "region": "city", "units": ["infantry_rifle", "infantry_rifle", "infantry_mg"]}
+    ],
+    "reinforcements": [
+      {"turn": 4, "region": "ehq", "units": ["infantry_rifle", "infantry_rifle", "infantry_at"]},
+      {"turn": 7, "region": "ehq", "units": ["light_tank", "infantry_rifle"]},
+      {"turn": 10, "region": "ehq", "units": ["medium_tank", "infantry_rifle", "infantry_mg"]},
+      {"turn": 13, "region": "fortress", "units": ["infantry_rifle", "infantry_at"]}
+    ]
+  }
+}

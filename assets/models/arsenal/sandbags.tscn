@@ -1,0 +1,194 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wn6g5"]
+albedo_color = Color(0.60784316, 0.5529412, 0.4, 1)
+roughness = 0.86
+
+[sub_resource type="SphereMesh" id="SphereMesh_astev"]
+radius = 1.0
+height = 2.0
+radial_segments = 20
+rings = 10
+
+[node name="sandbags" type="Node3D" unique_id=668228991]
+metadata/catalog_kind = "sandbags"
+
+[node name="Sandbag" type="MeshInstance3D" parent="." unique_id=895306839]
+transform = Transform3D(-2.6226832e-07, 0, 3, 0, 2, 0, -6, 0, -1.3113416e-07, 22, 2, 0)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@865" type="MeshInstance3D" parent="." unique_id=1245441636]
+transform = Transform3D(2.2961006, 0, 2.7716384, 0, 2, 0, -5.543277, 0, 1.1480503, 20.32535, 2, 8.419036)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@866" type="MeshInstance3D" parent="." unique_id=665557435]
+transform = Transform3D(4.2426405, 0, 2.1213202, 0, 2, 0, -4.2426405, 0, 2.1213202, 15.556349, 2, 15.556349)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@867" type="MeshInstance3D" parent="." unique_id=599417543]
+transform = Transform3D(5.543277, 0, 1.1480503, 0, 2, 0, -2.2961006, 0, 2.7716384, 8.419036, 2, 20.32535)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@868" type="MeshInstance3D" parent="." unique_id=1748104704]
+transform = Transform3D(6, 0, 0, 0, 2, 0, 0, 0, 3, 1.347067e-15, 2, 22)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@869" type="MeshInstance3D" parent="." unique_id=2099541361]
+transform = Transform3D(5.543277, 0, -1.1480503, 0, 2, 0, 2.2961006, 0, 2.7716384, -8.419036, 2, 20.32535)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@870" type="MeshInstance3D" parent="." unique_id=1591435557]
+transform = Transform3D(4.2426405, 0, -2.1213202, 0, 2, 0, 4.2426405, 0, 2.1213202, -15.556349, 2, 15.556349)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@871" type="MeshInstance3D" parent="." unique_id=960185894]
+transform = Transform3D(2.2961006, 0, -2.7716384, 0, 2, 0, 5.543277, 0, 1.1480503, -20.32535, 2, 8.419036)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@872" type="MeshInstance3D" parent="." unique_id=1394762168]
+transform = Transform3D(-2.6226832e-07, 0, -3, 0, 2, 0, 6, 0, -1.3113416e-07, -22, 2, 2.694134e-15)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@873" type="MeshInstance3D" parent="." unique_id=1363637294]
+transform = Transform3D(-2.2961004, 0, -2.7716386, 0, 2, 0, 5.5432773, 0, -1.1480502, -20.32535, 2, -8.419036)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@874" type="MeshInstance3D" parent="." unique_id=1431696649]
+transform = Transform3D(-4.2426405, 0, -2.1213202, 0, 2, 0, 4.2426405, 0, -2.1213202, -15.556349, 2, -15.556349)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@875" type="MeshInstance3D" parent="." unique_id=489459478]
+transform = Transform3D(-5.543277, 0, -1.1480504, 0, 2, 0, 2.2961009, 0, -2.7716384, -8.419036, 2, -20.32535)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@876" type="MeshInstance3D" parent="." unique_id=2141602548]
+transform = Transform3D(-2.6226832e-07, 0, 3, 0, 2, 0, -6, 0, -1.3113416e-07, 22, 5.4, 0)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@877" type="MeshInstance3D" parent="." unique_id=2070593377]
+transform = Transform3D(2.2961006, 0, 2.7716384, 0, 2, 0, -5.543277, 0, 1.1480503, 20.32535, 5.4, 8.419036)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@878" type="MeshInstance3D" parent="." unique_id=985259512]
+transform = Transform3D(4.2426405, 0, 2.1213202, 0, 2, 0, -4.2426405, 0, 2.1213202, 15.556349, 5.4, 15.556349)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@879" type="MeshInstance3D" parent="." unique_id=307643767]
+transform = Transform3D(5.543277, 0, 1.1480503, 0, 2, 0, -2.2961006, 0, 2.7716384, 8.419036, 5.4, 20.32535)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@880" type="MeshInstance3D" parent="." unique_id=539181386]
+transform = Transform3D(6, 0, 0, 0, 2, 0, 0, 0, 3, 1.347067e-15, 5.4, 22)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@881" type="MeshInstance3D" parent="." unique_id=43288477]
+transform = Transform3D(5.543277, 0, -1.1480503, 0, 2, 0, 2.2961006, 0, 2.7716384, -8.419036, 5.4, 20.32535)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@882" type="MeshInstance3D" parent="." unique_id=855242928]
+transform = Transform3D(4.2426405, 0, -2.1213202, 0, 2, 0, 4.2426405, 0, 2.1213202, -15.556349, 5.4, 15.556349)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@883" type="MeshInstance3D" parent="." unique_id=1337927227]
+transform = Transform3D(2.2961006, 0, -2.7716384, 0, 2, 0, 5.543277, 0, 1.1480503, -20.32535, 5.4, 8.419036)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@884" type="MeshInstance3D" parent="." unique_id=1016704578]
+transform = Transform3D(-2.6226832e-07, 0, -3, 0, 2, 0, 6, 0, -1.3113416e-07, -22, 5.4, 2.694134e-15)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@885" type="MeshInstance3D" parent="." unique_id=812429864]
+transform = Transform3D(-2.2961004, 0, -2.7716386, 0, 2, 0, 5.5432773, 0, -1.1480502, -20.32535, 5.4, -8.419036)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@886" type="MeshInstance3D" parent="." unique_id=1400693068]
+transform = Transform3D(-4.2426405, 0, -2.1213202, 0, 2, 0, 4.2426405, 0, -2.1213202, -15.556349, 5.4, -15.556349)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@887" type="MeshInstance3D" parent="." unique_id=828345039]
+transform = Transform3D(-5.543277, 0, -1.1480504, 0, 2, 0, 2.2961009, 0, -2.7716384, -8.419036, 5.4, -20.32535)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@888" type="MeshInstance3D" parent="." unique_id=459471666]
+transform = Transform3D(-2.6226832e-07, 0, 3, 0, 2, 0, -6, 0, -1.3113416e-07, 22, 8.8, 0)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@889" type="MeshInstance3D" parent="." unique_id=1444239183]
+transform = Transform3D(2.2961006, 0, 2.7716384, 0, 2, 0, -5.543277, 0, 1.1480503, 20.32535, 8.8, 8.419036)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@890" type="MeshInstance3D" parent="." unique_id=1805803473]
+transform = Transform3D(4.2426405, 0, 2.1213202, 0, 2, 0, -4.2426405, 0, 2.1213202, 15.556349, 8.8, 15.556349)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@891" type="MeshInstance3D" parent="." unique_id=702863008]
+transform = Transform3D(5.543277, 0, 1.1480503, 0, 2, 0, -2.2961006, 0, 2.7716384, 8.419036, 8.8, 20.32535)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@892" type="MeshInstance3D" parent="." unique_id=1660202956]
+transform = Transform3D(6, 0, 0, 0, 2, 0, 0, 0, 3, 1.347067e-15, 8.8, 22)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@893" type="MeshInstance3D" parent="." unique_id=1375966762]
+transform = Transform3D(5.543277, 0, -1.1480503, 0, 2, 0, 2.2961006, 0, 2.7716384, -8.419036, 8.8, 20.32535)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@894" type="MeshInstance3D" parent="." unique_id=1841688604]
+transform = Transform3D(4.2426405, 0, -2.1213202, 0, 2, 0, 4.2426405, 0, 2.1213202, -15.556349, 8.8, 15.556349)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@895" type="MeshInstance3D" parent="." unique_id=1195267850]
+transform = Transform3D(2.2961006, 0, -2.7716384, 0, 2, 0, 5.543277, 0, 1.1480503, -20.32535, 8.8, 8.419036)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@896" type="MeshInstance3D" parent="." unique_id=1881983894]
+transform = Transform3D(-2.6226832e-07, 0, -3, 0, 2, 0, 6, 0, -1.3113416e-07, -22, 8.8, 2.694134e-15)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@897" type="MeshInstance3D" parent="." unique_id=541845408]
+transform = Transform3D(-2.2961004, 0, -2.7716386, 0, 2, 0, 5.5432773, 0, -1.1480502, -20.32535, 8.8, -8.419036)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@898" type="MeshInstance3D" parent="." unique_id=1423963990]
+transform = Transform3D(-4.2426405, 0, -2.1213202, 0, 2, 0, 4.2426405, 0, -2.1213202, -15.556349, 8.8, -15.556349)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")
+
+[node name="@MeshInstance3D@899" type="MeshInstance3D" parent="." unique_id=1642075892]
+transform = Transform3D(-5.543277, 0, -1.1480504, 0, 2, 0, 2.2961009, 0, -2.7716384, -8.419036, 8.8, -20.32535)
+material_override = SubResource("StandardMaterial3D_wn6g5")
+mesh = SubResource("SphereMesh_astev")

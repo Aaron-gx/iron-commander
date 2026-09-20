@@ -1,0 +1,39 @@
+﻿Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+Godot_v4.7.2-stable_win64_console.exe : SCRIPT ERROR: Parse Error: Identifier "AutoResolve" not declared in the current
+ scope.
+At line:15 char:1537
++ ... pgrep\bin'; & "E:\Windows\桌面\Godot_v4.7.2-stable_win64_console.exe" - ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (SCRIPT ERROR: P... current scope.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   at: GDScript::reload (res://tests/smoke_test.gd:99)
+SCRIPT ERROR: Parse Error: Identifier "AutoResolve" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:101)
+SCRIPT ERROR: Parse Error: Identifier "AutoResolve" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:103)
+SCRIPT ERROR: Parse Error: Identifier "AutoResolve" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:106)
+SCRIPT ERROR: Parse Error: Identifier "AutoResolve" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:108)
+SCRIPT ERROR: Parse Error: Identifier "WeatherSys" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:117)
+SCRIPT ERROR: Parse Error: Identifier "WeatherSys" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:117)
+SCRIPT ERROR: Parse Error: Identifier "WeatherSys" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:118)
+SCRIPT ERROR: Parse Error: Identifier "WeatherSys" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:119)
+SCRIPT ERROR: Parse Error: Identifier "WeatherSys" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:120)
+SCRIPT ERROR: Parse Error: Identifier "WeatherSys" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:122)
+SCRIPT ERROR: Parse Error: Cannot infer the type of "w" variable because the value doesn't have a set type.
+   at: GDScript::reload (res://tests/smoke_test.gd:122)
+SCRIPT ERROR: Parse Error: Identifier "WeatherSys" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:123)
+SCRIPT ERROR: Parse Error: Identifier "WeatherSys" not declared in the current scope.
+   at: GDScript::reload (res://tests/smoke_test.gd:124)
+ERROR: Failed to load script "res://tests/smoke_test.gd" with error "Parse error".
+   at: load (modules/gdscript/gdscript_resource_format.cpp:46)

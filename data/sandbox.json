@@ -1,0 +1,111 @@
+{
+  "name": "自由全线战区 · 战略沙盒",
+  "description": "跨越24个战略区域的宏大沙盘演兵。掌控铁路线与港口工业城，调度战略预备队，切断敌方补给走廊，与战略AI展开全战线博弈。",
+  "turn_limit": 50,
+  "map_size": [1920, 1080],
+  "victory": {
+    "capture": ["s_capital_east", "s_industrial_hub"],
+    "message": "战略枢纽与敌军首府均已被占领，沙盘战役取得决定性胜利！"
+  },
+  "defeat": {
+    "lose_hq": true,
+    "message": "后方总大本营沦陷，战线全面崩溃……"
+  },
+  "regions": [
+    {"id": "s_hq_west", "name": "联军总大本营", "type": "hq", "pos": [150, 540], "owner": 0, "supply_value": 30, "victory_points": 0, "defense_bonus": 1.4, "seed": 40001},
+    {"id": "s_north_port", "name": "圣米歇尔海港", "type": "city", "pos": [300, 240], "owner": 0, "supply_value": 20, "victory_points": 1, "defense_bonus": 1.2, "seed": 40002},
+    {"id": "s_south_fort", "name": "南部要塞关口", "type": "fortress", "pos": [300, 840], "owner": 0, "supply_value": 10, "victory_points": 1, "defense_bonus": 1.5, "seed": 40003},
+    {"id": "s_west_junction", "name": "西线铁路枢纽", "type": "junction", "pos": [380, 540], "owner": 0, "supply_value": 5, "victory_points": 0, "defense_bonus": 1.0, "seed": 40004},
+    {"id": "s_pine_forest", "name": "黑松林高地", "type": "field", "pos": [560, 360], "owner": -1, "supply_value": 0, "victory_points": 0, "defense_bonus": 1.3, "seed": 40005},
+    {"id": "s_silver_mine", "name": "银溪谷矿区", "type": "field", "pos": [560, 720], "owner": -1, "supply_value": 15, "victory_points": 1, "defense_bonus": 1.1, "seed": 40006},
+    {"id": "s_green_hills", "name": "青石丘陵", "type": "field", "pos": [720, 540], "owner": -1, "supply_value": 0, "victory_points": 0, "defense_bonus": 1.2, "seed": 40007},
+    {"id": "s_central_cross", "name": "中央大十字路", "type": "junction", "pos": [900, 540], "owner": -1, "supply_value": 5, "victory_points": 1, "defense_bonus": 1.0, "seed": 40008},
+    {"id": "s_iron_bridge", "name": "莱茵铁桥", "type": "junction", "pos": [900, 300], "owner": -1, "supply_value": 0, "victory_points": 1, "defense_bonus": 1.1, "seed": 40009},
+    {"id": "s_swamp_ridge", "name": "沼泽前哨", "type": "field", "pos": [900, 780], "owner": -1, "supply_value": 0, "victory_points": 0, "defense_bonus": 1.2, "seed": 40010},
+    {"id": "s_west_airbase", "name": "白鸽前线机场", "type": "airfield", "pos": [720, 220], "owner": 0, "supply_value": 15, "victory_points": 2, "defense_bonus": 1.1, "seed": 40011},
+    {"id": "s_oak_town", "name": "橡木重镇", "type": "city", "pos": [720, 860], "owner": -1, "supply_value": 15, "victory_points": 1, "defense_bonus": 1.3, "seed": 40012},
+    {"id": "s_industrial_hub", "name": "红星重工业城", "type": "city", "pos": [1100, 420], "owner": 1, "supply_value": 25, "victory_points": 3, "defense_bonus": 1.4, "seed": 40013},
+    {"id": "s_steel_works", "name": "钢铁精炼厂", "type": "city", "pos": [1100, 660], "owner": 1, "supply_value": 20, "victory_points": 2, "defense_bonus": 1.3, "seed": 40014},
+    {"id": "s_east_airbase", "name": "猎鹰轰炸机场", "type": "airfield", "pos": [1280, 240], "owner": 1, "supply_value": 15, "victory_points": 2, "defense_bonus": 1.1, "seed": 40015},
+    {"id": "s_dragon_ridge", "name": "龙脊要塞群", "type": "fortress", "pos": [1280, 840], "owner": 1, "supply_value": 10, "victory_points": 2, "defense_bonus": 1.5, "seed": 40016},
+    {"id": "s_east_junction", "name": "东线补给调度所", "type": "junction", "pos": [1320, 540], "owner": 1, "supply_value": 10, "victory_points": 1, "defense_bonus": 1.0, "seed": 40017},
+    {"id": "s_mist_valley", "name": "迷雾峡谷", "type": "field", "pos": [1460, 360], "owner": 1, "supply_value": 0, "victory_points": 0, "defense_bonus": 1.2, "seed": 40018},
+    {"id": "s_golden_plains", "name": "金穗平原", "type": "field", "pos": [1460, 720], "owner": 1, "supply_value": 10, "victory_points": 1, "defense_bonus": 1.0, "seed": 40019},
+    {"id": "s_north_isle", "name": "北角灯塔哨所", "type": "field", "pos": [300, 100], "owner": 0, "supply_value": 5, "victory_points": 0, "defense_bonus": 1.1, "seed": 40021},
+    {"id": "s_south_basin", "name": "南岭隐秘盆地", "type": "field", "pos": [300, 980], "owner": 0, "supply_value": 5, "victory_points": 0, "defense_bonus": 1.2, "seed": 40022},
+    {"id": "s_east_lake", "name": "镜湖补给基地", "type": "city", "pos": [1460, 180], "owner": 1, "supply_value": 15, "victory_points": 1, "defense_bonus": 1.2, "seed": 40023},
+    {"id": "s_sun_pass", "name": "日落隘口要塞", "type": "fortress", "pos": [1460, 900], "owner": 1, "supply_value": 10, "victory_points": 2, "defense_bonus": 1.5, "seed": 40024},
+    {"id": "s_capital_east", "name": "帝国东部首府", "type": "hq", "pos": [1720, 540], "owner": 1, "supply_value": 35, "victory_points": 5, "defense_bonus": 1.5, "seed": 40020}
+  ],
+  "connections": [
+    {"from": "s_north_port", "to": "s_north_isle", "type": "dirt_road", "capacity": 6},
+    {"from": "s_south_fort", "to": "s_south_basin", "type": "dirt_road", "capacity": 6},
+    {"from": "s_hq_west", "to": "s_west_junction", "type": "highway", "capacity": 15},
+    {"from": "s_hq_west", "to": "s_north_port", "type": "dirt_road", "capacity": 8},
+    {"from": "s_hq_west", "to": "s_south_fort", "type": "dirt_road", "capacity": 8},
+    {"from": "s_north_port", "to": "s_west_airbase", "type": "highway", "capacity": 12},
+    {"from": "s_north_port", "to": "s_pine_forest", "type": "dirt_road", "capacity": 6},
+    {"from": "s_south_fort", "to": "s_oak_town", "type": "highway", "capacity": 12},
+    {"from": "s_south_fort", "to": "s_silver_mine", "type": "dirt_road", "capacity": 6},
+    {"from": "s_west_junction", "to": "s_pine_forest", "type": "dirt_road", "capacity": 8},
+    {"from": "s_west_junction", "to": "s_green_hills", "type": "highway", "capacity": 15},
+    {"from": "s_west_junction", "to": "s_silver_mine", "type": "dirt_road", "capacity": 8},
+    {"from": "s_west_airbase", "to": "s_iron_bridge", "type": "dirt_road", "capacity": 8},
+    {"from": "s_pine_forest", "to": "s_iron_bridge", "type": "dirt_road", "capacity": 6},
+    {"from": "s_pine_forest", "to": "s_green_hills", "type": "dirt_road", "capacity": 6},
+    {"from": "s_green_hills", "to": "s_central_cross", "type": "highway", "capacity": 15},
+    {"from": "s_silver_mine", "to": "s_green_hills", "type": "dirt_road", "capacity": 6},
+    {"from": "s_silver_mine", "to": "s_swamp_ridge", "type": "dirt_road", "capacity": 6},
+    {"from": "s_oak_town", "to": "s_swamp_ridge", "type": "dirt_road", "capacity": 8},
+    {"from": "s_iron_bridge", "to": "s_central_cross", "type": "dirt_road", "capacity": 8},
+    {"from": "s_iron_bridge", "to": "s_industrial_hub", "type": "highway", "capacity": 15},
+    {"from": "s_central_cross", "to": "s_industrial_hub", "type": "highway", "capacity": 15},
+    {"from": "s_central_cross", "to": "s_steel_works", "type": "highway", "capacity": 15},
+    {"from": "s_swamp_ridge", "to": "s_central_cross", "type": "dirt_road", "capacity": 8},
+    {"from": "s_swamp_ridge", "to": "s_steel_works", "type": "dirt_road", "capacity": 8},
+    {"from": "s_industrial_hub", "to": "s_east_airbase", "type": "highway", "capacity": 12},
+    {"from": "s_industrial_hub", "to": "s_east_junction", "type": "highway", "capacity": 15},
+    {"from": "s_steel_works", "to": "s_dragon_ridge", "type": "highway", "capacity": 12},
+    {"from": "s_steel_works", "to": "s_east_junction", "type": "highway", "capacity": 15},
+    {"from": "s_east_airbase", "to": "s_mist_valley", "type": "dirt_road", "capacity": 8},
+    {"from": "s_east_airbase", "to": "s_east_lake", "type": "dirt_road", "capacity": 8},
+    {"from": "s_dragon_ridge", "to": "s_golden_plains", "type": "dirt_road", "capacity": 8},
+    {"from": "s_dragon_ridge", "to": "s_sun_pass", "type": "dirt_road", "capacity": 8},
+    {"from": "s_east_junction", "to": "s_mist_valley", "type": "highway", "capacity": 15},
+    {"from": "s_east_junction", "to": "s_golden_plains", "type": "highway", "capacity": 15},
+    {"from": "s_mist_valley", "to": "s_capital_east", "type": "highway", "capacity": 15},
+    {"from": "s_golden_plains", "to": "s_capital_east", "type": "highway", "capacity": 15},
+    {"from": "s_east_lake", "to": "s_capital_east", "type": "highway", "capacity": 10},
+    {"from": "s_sun_pass", "to": "s_capital_east", "type": "highway", "capacity": 10}
+  ],
+  "player": {
+    "groups": [
+      {"id": "sg_1", "name": "联军第1装甲师先头团", "region": "s_hq_west", "units": ["heavy_tank", "medium_tank", "light_tank", "apc", "howitzer", "infantry_rifle", "supply_truck"]},
+      {"id": "sg_2", "name": "联军第2快速反应营", "region": "s_north_port", "units": ["recon_car", "light_tank", "infantry_rifle", "infantry_mg", "infantry_at"]}
+    ],
+    "reinforcements": [
+      {"turn": 4, "region": "s_hq_west", "units": ["heavy_tank", "medium_tank"]},
+      {"turn": 8, "region": "s_north_port", "units": ["howitzer", "apc", "infantry_rifle"]},
+      {"turn": 12, "region": "s_hq_west", "units": ["heavy_tank", "recon_car", "supply_truck"]}
+    ]
+  },
+  "enemy": {
+    "garrisons": {
+      "s_industrial_hub": ["heavy_tank", "medium_tank", "infantry_mg", "infantry_at", "infantry_mortar"],
+      "s_steel_works": ["medium_tank", "medium_tank", "infantry_rifle", "infantry_at"],
+      "s_east_airbase": ["recon_car", "light_tank", "infantry_mg", "infantry_rifle"],
+      "s_dragon_ridge": ["heavy_tank", "infantry_at", "infantry_mg", "howitzer"],
+      "s_east_junction": ["medium_tank", "infantry_rifle", "infantry_mg"],
+      "s_capital_east": ["heavy_tank", "heavy_tank", "medium_tank", "howitzer", "infantry_at", "infantry_rifle"]
+    },
+    "groups": [
+      {"id": "seg_1", "name": "帝国第9重装甲军群", "region": "s_industrial_hub", "units": ["heavy_tank", "medium_tank", "howitzer", "infantry_at"]},
+      {"id": "seg_2", "name": "帝国第15装甲猎兵营", "region": "s_steel_works", "units": ["medium_tank", "light_tank", "infantry_at", "infantry_mg"]}
+    ],
+    "reinforcements": [
+      {"turn": 5, "region": "s_capital_east", "units": ["heavy_tank", "medium_tank", "infantry_rifle"]},
+      {"turn": 9, "region": "s_capital_east", "units": ["howitzer", "medium_tank", "infantry_at"]},
+      {"turn": 14, "region": "s_capital_east", "units": ["heavy_tank", "heavy_tank", "recon_car"]}
+    ]
+  }
+}

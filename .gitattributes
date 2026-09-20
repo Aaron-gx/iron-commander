@@ -1,0 +1,42 @@
+# Godot writes its own text assets with LF. This machine has core.autocrlf=true
+# set in the Git-for-Windows system config, which would silently rewrite every
+# .tscn/.gd/.tres to CRLF on checkout and produce phantom diffs. Pin it here so
+# the repo behaves the same regardless of each contributor's autocrlf.
+* text=auto
+
+# Godot text formats: always LF in both the index and the working tree
+*.gd        text eol=lf
+*.gdshader  text eol=lf
+*.tscn      text eol=lf
+*.tres      text eol=lf
+*.cs        text eol=lf
+project.godot text eol=lf
+*.cfg       text eol=lf
+*.uid       text eol=lf
+*.import    text eol=lf
+*.json      text eol=lf
+*.md        text eol=lf
+.gitignore  text eol=lf
+*.py        text eol=lf
+
+# Windows-only scripts stay CRLF so they run correctly
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+*.ps1       text eol=crlf
+
+# Binary assets: never touch
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.hdr       binary
+*.glb       binary
+*.gltf      binary
+*.wav       binary
+*.ogg       binary
+*.mp3       binary
+*.ttf       binary
+*.otf       binary
+*.woff2     binary
+*.blend     binary
+*.blend1    binary
+*.fbx       binary

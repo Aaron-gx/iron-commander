@@ -1,0 +1,142 @@
+﻿Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+[SMOKE] === 开始冒烟测试（Phase 2/3 全量） ===
+[SMOKE] --- skill-system ---
+[SMOKE] skill-system: 完成
+[SMOKE] --- auto-resolve ---
+[SMOKE] auto-resolve: 完成
+[SMOKE] --- weather/fog-logic ---
+[SMOKE] weather/fog-logic: 完成
+[SMOKE] --- campaign-logic ---
+Godot_v4.7.2-stable_win64_console.exe : SCRIPT ERROR: Parse Error: Unexpected "?" in source. If you want a ternary oper
+ator, use "truthy_value if true_condition else falsy_value".
+At line:15 char:1537
++ ... pgrep\bin'; & "E:\Windows\桌面\Godot_v4.7.2-stable_win64_console.exe" - ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (SCRIPT ERROR: P...e falsy_value".:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   at: GDScript::reload (res://scripts/campaign/campaign_scene.gd:1129)
+   GDScript backtrace (most recent call first):
+       [0] _test_campaign_logic (res://tests/smoke_test.gd:151)
+       [1] _ready (res://tests/smoke_test.gd:19)
+ERROR: Failed to load script "res://scripts/campaign/campaign_scene.gd" with error "Parse error".
+   at: load (modules/gdscript/gdscript_resource_format.cpp:46)
+   GDScript backtrace (most recent call first):
+       [0] _test_campaign_logic (res://tests/smoke_test.gd:151)
+       [1] _ready (res://tests/smoke_test.gd:19)
+SCRIPT ERROR: Invalid access to property or key 'state' on a base object of type 'Control'.
+   at: _test_campaign_logic (res://tests/smoke_test.gd:157)
+   GDScript backtrace (most recent call first):
+       [0] _test_campaign_logic (res://tests/smoke_test.gd:157)
+[SMOKE] --- training ---
+SCRIPT ERROR: Parse Error: Cannot infer the type of "t" variable because the value doesn't have a set type.
+   at: GDScript::reload (res://scripts/battle/battle_hud.gd:223)
+   GDScript backtrace (most recent call first):
+       [0] _run_one (res://tests/smoke_test.gd:309)
+       [1] _ready (res://tests/smoke_test.gd:21)
+       [2] _test_campaign_logic (res://tests/smoke_test.gd:157)
+SCRIPT ERROR: Compile Error: Failed to compile depended scripts.
+   at: GDScript::reload (res://scripts/battle/battle_scene.gd:0)
+   GDScript backtrace (most recent call first):
+       [0] _run_one (res://tests/smoke_test.gd:309)
+       [1] _ready (res://tests/smoke_test.gd:21)
+       [2] _test_campaign_logic (res://tests/smoke_test.gd:157)
+ERROR: Failed to load script "res://scripts/battle/battle_scene.gd" with error "Compilation failed".
+   at: load (modules/gdscript/gdscript_resource_format.cpp:46)
+   GDScript backtrace (most recent call first):
+       [0] _run_one (res://tests/smoke_test.gd:309)
+       [1] _ready (res://tests/smoke_test.gd:21)
+       [2] _test_campaign_logic (res://tests/smoke_test.gd:157)
+SCRIPT ERROR: Invalid call. Nonexistent function 'new' in base 'GDScript'.
+   at: _ready (res://scripts/battle/battle_scene.gd:107)
+   GDScript backtrace (most recent call first):
+       [0] _ready (res://scripts/battle/battle_scene.gd:107)
+       [1] _run_one (res://tests/smoke_test.gd:311)
+       [2] _ready (res://tests/smoke_test.gd:21)
+       [3] _test_campaign_logic (res://tests/smoke_test.gd:157)
+ERROR: [SMOKE] ✗ training: 敌方单位生成失败 e=0
+   at: push_error (core/variant/variant_utility.cpp:1023)
+   GDScript backtrace (most recent call first):
+       [0] _ok (res://tests/smoke_test.gd:59)
+       [1] _run_one (res://tests/smoke_test.gd:315)
+[SMOKE] --- fixed-5v5 ---
+SCRIPT ERROR: Invalid call. Nonexistent function 'new' in base 'GDScript'.
+   at: _ready (res://scripts/battle/battle_scene.gd:107)
+   GDScript backtrace (most recent call first):
+       [0] _ready (res://scripts/battle/battle_scene.gd:107)
+       [1] _run_one (res://tests/smoke_test.gd:311)
+       [2] _ready (res://tests/smoke_test.gd:26)
+       [3] _run_one (res://tests/smoke_test.gd:318)
+ERROR: [SMOKE] ✗ fixed-5v5: 敌方单位生成失败 e=0
+   at: push_error (core/variant/variant_utility.cpp:1023)
+   GDScript backtrace (most recent call first):
+       [0] _ok (res://tests/smoke_test.gd:59)
+       [1] _run_one (res://tests/smoke_test.gd:315)
+[SMOKE] --- random-5v5 ---
+SCRIPT ERROR: Invalid call. Nonexistent function 'new' in base 'GDScript'.
+   at: _ready (res://scripts/battle/battle_scene.gd:107)
+   GDScript backtrace (most recent call first):
+       [0] _ready (res://scripts/battle/battle_scene.gd:107)
+       [1] _run_one (res://tests/smoke_test.gd:311)
+       [2] _ready (res://tests/smoke_test.gd:31)
+       [3] _run_one (res://tests/smoke_test.gd:318)
+ERROR: [SMOKE] ✗ random-5v5: 敌方单位生成失败 e=0
+   at: push_error (core/variant/variant_utility.cpp:1023)
+   GDScript backtrace (most recent call first):
+       [0] _ok (res://tests/smoke_test.gd:59)
+       [1] _run_one (res://tests/smoke_test.gd:315)
+[SMOKE] --- armor-battle ---
+SCRIPT ERROR: Invalid call. Nonexistent function 'new' in base 'GDScript'.
+   at: _ready (res://scripts/battle/battle_scene.gd:107)
+   GDScript backtrace (most recent call first):
+       [0] _ready (res://scripts/battle/battle_scene.gd:107)
+       [1] _run_one (res://tests/smoke_test.gd:311)
+       [2] _ready (res://tests/smoke_test.gd:36)
+       [3] _run_one (res://tests/smoke_test.gd:318)
+ERROR: [SMOKE] ✗ armor-battle: 敌方单位生成失败 e=0
+   at: push_error (core/variant/variant_utility.cpp:1023)
+   GDScript backtrace (most recent call first):
+       [0] _ok (res://tests/smoke_test.gd:59)
+       [1] _run_one (res://tests/smoke_test.gd:315)
+[SMOKE] --- fog-rain-supply ---
+SCRIPT ERROR: Invalid call. Nonexistent function 'new' in base 'GDScript'.
+   at: _ready (res://scripts/battle/battle_scene.gd:107)
+   GDScript backtrace (most recent call first):
+       [0] _ready (res://scripts/battle/battle_scene.gd:107)
+       [1] _run_one (res://tests/smoke_test.gd:311)
+       [2] _ready (res://tests/smoke_test.gd:41)
+       [3] _run_one (res://tests/smoke_test.gd:318)
+ERROR: [SMOKE] ✗ fog-rain-supply: 敌方单位生成失败 e=0
+   at: push_error (core/variant/variant_utility.cpp:1023)
+   GDScript backtrace (most recent call first):
+       [0] _ok (res://tests/smoke_test.gd:59)
+       [1] _run_one (res://tests/smoke_test.gd:315)
+[SMOKE] --- engineer-fort ---
+SCRIPT ERROR: Invalid call. Nonexistent function 'new' in base 'GDScript'.
+   at: _ready (res://scripts/battle/battle_scene.gd:107)
+   GDScript backtrace (most recent call first):
+       [0] _ready (res://scripts/battle/battle_scene.gd:107)
+       [1] _test_engineer_fort (res://tests/smoke_test.gd:240)
+       [2] _ready (res://tests/smoke_test.gd:46)
+       [3] _run_one (res://tests/smoke_test.gd:318)
+SCRIPT ERROR: Invalid call. Nonexistent function 'set_start_enabled' in base 'Nil'.
+   at: _auto_deploy (res://scripts/battle/battle_scene.gd:400)
+   GDScript backtrace (most recent call first):
+       [0] _auto_deploy (res://scripts/battle/battle_scene.gd:400)
+       [1] _test_engineer_fort (res://tests/smoke_test.gd:242)
+SCRIPT ERROR: Invalid call. Nonexistent function 'activate' in base 'Nil'.
+   at: _start_combat (res://scripts/battle/battle_scene.gd:418)
+   GDScript backtrace (most recent call first):
+       [0] _start_combat (res://scripts/battle/battle_scene.gd:418)
+       [1] _test_engineer_fort (res://tests/smoke_test.gd:244)
+ERROR: [SMOKE] ✗ 工事测试：未找到工兵
+   at: push_error (core/variant/variant_utility.cpp:1023)
+   GDScript backtrace (most recent call first):
+       [0] _ok (res://tests/smoke_test.gd:59)
+       [1] _test_engineer_fort (res://tests/smoke_test.gd:257)
+SCRIPT ERROR: Invalid call. Nonexistent function 'update_top' in base 'Nil'.
+   at: _process (res://scripts/battle/battle_scene.gd:430)
+   GDScript backtrace (most recent call first):
+       [0] _process (res://scripts/battle/battle_scene.gd:430)
+[SMOKE] === 全部完成：通过 71 / 失败 6 ===
