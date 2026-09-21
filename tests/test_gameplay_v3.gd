@@ -46,16 +46,22 @@ func _ready() -> void:
  b._service_unit(medic)
  check(injured.hp==50,"resting living soldier receives medical treatment")
  check(dead.hp==0 and not dead.alive,"dead soldier never revived")
+ # 救治不再要求先点休整：脱离伤害 3 秒、不在位移中就该被救；刚中弹的还在交火，先不救。
  injured.resting=false
+ injured.last_hit=b.elapsed
  medic.cooldown=0
  b._service_unit(medic)
- check(injured.hp==50,"active soldier not passively healed")
- injured.resting=true
+ check(injured.hp==50,"still under fire seconds ago is not healed yet")
+ injured.last_hit=-100
+ medic.cooldown=0
+ b._service_unit(medic)
+ check(injured.hp==60,"wounded soldier is healed in combat without resting")
+ injured.hp=40
  injured.node.position=medic.node.position+Vector3(300,0,0)
  medic.cooldown=0
  b._rebuild_unit_bins()
  b._service_unit(medic)
- check(injured.hp==50,"healing enforces real distance rather than grid bucket")
+ check(injured.hp==40,"healing enforces real distance rather than grid bucket")
  var mortar_id:=first("mortar")
  var mortar: Dictionary=b.squads[mortar_id]
  var target_id:=first("rifle",false)

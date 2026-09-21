@@ -64,7 +64,7 @@ func step(dt: float) -> void:
 			if resource in ["ammo","base"] and stores.ammo>=1 and u.reserve<battle.Weapons.profile(u.kind).reserve:
 				u.reserve=mini(int(battle.Weapons.profile(u.kind).reserve),int(u.reserve)+30)
 				stores.ammo-=1
-			if resource in ["food","parts","base"] and u.resting and battle.elapsed-u.last_hit>=5 and u.hp<u.max_hp:
+			if resource in ["food","parts","base"] and battle.treatable(u,bool(u.resting)):
 				var key: String="food" if u.kind in battle.Models.INFANTRY else "parts"
 				if stores[key]>=1:
 					stores[key]-=1

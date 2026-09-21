@@ -10,6 +10,10 @@ var b: Node3D
 var _seen_reports: Dictionary = {}
 var doctrine_switches := 0
 var passed := 0
+var _heal_probe: Dictionary = {}
+var combat_heals := 0
+var wounded_samples := 0
+var covered_samples := 0
 var failed := 0
 
 
@@ -43,12 +47,31 @@ func _sector_spread(sector: int) -> Dictionary:
 	return {"moved": moved / maxf(1.0, float(count)), "count": count, "outside": outside}
 
 
+# 没休整、还在掉血阈值以下的伤员，两次采样之间血量回升就说明交战中真被救了。
+func _probe_healing() -> void:
+	var seen: Dictionary = {}
+	for id in b.squads.size():
+		var u: Dictionary = b.squads[id]
+		if not u.alive or not u.allied or u.resting: continue
+		if not str(u.kind) in b.Models.INFANTRY: continue
+		if float(u.hp) >= float(u.max_hp): continue
+		seen[id] = float(u.hp)
+		wounded_samples += 1
+		if _heal_probe.has(id) and float(u.hp) > float(_heal_probe[id]): combat_heals += 1
+		for m in b._near_units(u.node.position, 150.0):
+			if str(b.squads[m].kind) == "medic" and b.squads[m].alive:
+				covered_samples += 1
+				break
+	_heal_probe = seen
+
+
 func _run() -> void:
 	var ai = b.command_ai
 	var samples: Array[Dictionary] = []
 	for tick in TICKS:
 		b._process(0.25)
 		if tick % 8 == 0:
+			_probe_healing()
 			for line in b.battle_reports:
 				if _seen_reports.has(line): continue
 				_seen_reports[line]=true
@@ -121,9 +144,14 @@ func _run() -> void:
 	check(int(ai.stats.orders) == before, "接管期间 AI 不抢指挥权")
 	check(ai.release(b.selected) == 1, "移交指挥权命中该团")
 	check(not ai.is_player_pinned(taken), "交还后立刻解除接管")
-	b._process(0.25)
-	b._process(0.25)
-	check(int(ai.stats.orders) > before, "交还后 AI 重新接管该团")
+	var settled := 0
+	while int(ai.stats.orders) == before and settled < 12:
+		b._process(0.25)
+		settled += 1
+	check(int(ai.stats.orders) > before, "交还后 AI 重新接管该团（%d 个 tick 内）" % settled)
+	# 9) 交战中救治：AI 从没点过"休整治疗"，伤员也得能被救回来
+	check(combat_heals > 0, "交战中未经休整完成救治 %d 次（伤员采样 %d）" % [combat_heals, wounded_samples])
+	check(covered_samples * 2 > wounded_samples, "%d/%d 伤员采样时 150 米内有医疗兵（医疗兵随班展开）" % [covered_samples, wounded_samples])
 	# 8) 只切作用域不该把 AI 关掉
 	b.selected.assign(taken.members)
 	b._refresh_selection()

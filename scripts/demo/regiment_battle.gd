@@ -1478,6 +1478,7 @@ func _combat_step(dt: float, start:=0, count:=-1) -> void:
 		u.suppression=maxf(0,u.suppression-dt*0.1)
 		# 指挥 AI 的战力统计搭这趟已经在跑的分帧车，不另开一次全量遍历。
 		command_ai.accumulate(u)
+		if u.allied: _wounded_drift(u)
 		if u.get("possessed",false): continue
 		if u.kind in LOGISTICS:
 			_service_unit(u)
@@ -1556,31 +1557,81 @@ func _step_weapons(dt: float) -> void:
 			_launch(u,aim,damage,hit_id,building_id)
 
 
+# 重伤的部队在交战中自行往后退 150 米找掩体，途中照常开火（_step_weapons 不看这个标记）。
+# 只代理 AI 指挥中的部队：玩家亲手带的兵不许自己跑，否则微操会被系统抢走。
+func _wounded_drift(u: Dictionary) -> void:
+	if u.resting or u.kind in LOGISTICS or u.get("possessed", false): return
+	if float(u.hp) > float(u.max_hp) * 0.55: return
+	if elapsed - float(u.last_hit) < 3.0: return
+	if float(u.get("player_until", 0.0)) > elapsed: return
+	if bool(u.get("wounded_fallen", false)) and not u.moved: return
+	if elapsed - float(u.get("wound_drift_at", -99.0)) < 6.0: return
+	if u.state == "移动" or u.state == "路线准备中" or u.has("pending_route"): return
+	var back: Vector3 = u.home - u.node.position
+	back.y = 0.0
+	if back.length_squared() < 1.0: back = Vector3(0.0, 0.0, -1.0)
+	u.wound_drift_at = elapsed
+	u.wounded_fallen = true
+	u.hold = false
+	u.march = true
+	u.queue.clear()
+	_request_route(u, u.node.position + back.normalized() * 150.0)
+
+
+# 救治只看"脱离伤害多久 + 是不是还在赶路"，不再要求玩家必须先点休整：交战中就该能救人。
+# 休整只是把安静阈值从 3 秒放宽到 5 秒（更稳、优先被治）。阵亡仍然不可复活。
+func _out_of_damage(friend: Dictionary, at_rest: bool) -> bool:
+	return elapsed - float(friend.last_hit) >= (5.0 if at_rest else 3.0)
+
+
+func treatable(friend: Dictionary, at_rest: bool) -> bool:
+	if not friend.alive or friend.hp <= 0.0 or friend.hp >= friend.max_hp: return false
+	if not _out_of_damage(friend, at_rest): return false
+	if friend.moved and not friend.get("wounded_fallen", false): return false
+	return true
+
+
 func _service_unit(u: Dictionary) -> void:
 	if u.cooldown>0: return
 	var radius:=150.0 if u.kind=="medic" else 200.0
+	# 半径内挑伤得最重的，而不是离得最近的第一个。
+	var best: Dictionary={}
+	var best_score:=INF
 	for id in _near_units(u.node.position,radius):
 		var friend: Dictionary=squads[id]
-		if not friend.alive or friend.hp<=0 or friend.allied!=u.allied or _flat_distance(u.node.position,friend.node.position)>radius: continue
-		if u.kind=="medic" and friend.kind in Models.INFANTRY and friend.resting and elapsed-friend.last_hit>=5 and not friend.moved and friend.hp<friend.max_hp:
-			friend.hp=minf(friend.max_hp,friend.hp+10)
-			friend.heal_flash=1.4
-			friend.state="接受治疗"
-			u.state="救护伤员"
-			u.cooldown=1.5
-			healing_total+=10
+		if not friend.alive or friend.allied!=u.allied: continue
+		if _flat_distance(u.node.position,friend.node.position)>radius: continue
+		if u.kind=="medic":
+			if not friend.kind in Models.INFANTRY or not treatable(friend,bool(friend.resting)): continue
+		elif u.kind=="repair":
+			if friend.kind in Models.INFANTRY or not treatable(friend,bool(friend.resting)): continue
+		elif u.kind in ["supply","fuel","command"]:
+			if not friend.resting and not _out_of_damage(friend,false): continue
+		else:
 			return
-		if u.kind=="repair" and not friend.kind in Models.INFANTRY and friend.resting and friend.hp<friend.max_hp and elapsed-friend.last_hit>=5:
-			friend.hp=minf(friend.max_hp,friend.hp+18)
-			friend.heal_flash=1.4
-			u.state="维修装备"
-			u.cooldown=2
-			return
-		if u.kind in ["supply","fuel","command"] and friend.resting:
-			friend.suppression=maxf(0,friend.suppression-0.12)
-			if u.kind=="supply": friend.reserve=mini(int(Weapons.profile(friend.kind).reserve),int(friend.reserve)+30)
-			u.state="补给与恢复"
+		var score: float=float(friend.suppression) if u.kind in ["supply","fuel","command"] else float(friend.hp)/maxf(1.0,float(friend.max_hp))
+		if score<best_score:
+			best_score=score
+			best=friend
+	if best.is_empty(): return
+	if u.kind=="medic":
+		best.hp=minf(float(best.max_hp),float(best.hp)+10)
+		best.heal_flash=1.4
+		best.state="接受治疗"
+		u.state="救护伤员"
 		u.cooldown=1.5
+		healing_total+=10
+		return
+	if u.kind=="repair":
+		best.hp=minf(float(best.max_hp),float(best.hp)+18)
+		best.heal_flash=1.4
+		u.state="维修装备"
+		u.cooldown=2
+		return
+	best.suppression=maxf(0,float(best.suppression)-0.12)
+	if u.kind=="supply": best.reserve=mini(int(Weapons.profile(best.kind).reserve),int(best.reserve)+30)
+	u.state="补给与恢复"
+	u.cooldown=1.5
 
 
 func rest_selected(report := true, ai_source := "") -> void:
@@ -1590,7 +1641,7 @@ func rest_selected(report := true, ai_source := "") -> void:
 		var u: Dictionary=squads[id]
 		u.resting=true
 		u.state="休整 · 等待医疗" if u.hp<u.max_hp else "休整"
-	notice="休整：脱离伤害5秒后，150米内医疗兵救治存活伤员；阵亡不可复活"
+	notice="休整：150米内医疗兵救治伤员；交战脱离伤害3秒即可，休整放宽到5秒；阵亡不可复活"
 	if report: log_event((ai_source+" · " if ai_source!="" else "")+selection_scope()+"：%d个单位停止推进，原地休整"%selected.size())
 	_update_hud()
 
@@ -1815,7 +1866,7 @@ func _update_objectives(dt: float) -> void:
 		if o.owner and i<2: support_points=minf(200,support_points+dt*0.5)
 		if i==1 and o.owner and not o.contested:
 			for u in squads:
-				if u.alive and u.allied and u.resting and _flat_distance(u.node.position,o.pos)<220 and elapsed-u.last_hit>=5:
+				if u.alive and u.allied and treatable(u,bool(u.resting)) and _flat_distance(u.node.position,o.pos)<220:
 					u.hp=minf(u.max_hp,u.hp+dt*2)
 					u.heal_flash=0.4
 					u.state="南桥休整补给"
@@ -2619,7 +2670,7 @@ func _step_support(dt: float) -> void:
 		work.ttl-=dt
 		if work.kind=="medical_cache":
 			for u in squads:
-				if u.alive and u.hp>0 and u.allied and u.resting and elapsed-u.last_hit>=5 and _flat_distance(u.node.position,work.pos)<180:
+				if u.allied and treatable(u,bool(u.resting)) and _flat_distance(u.node.position,work.pos)<180:
 					u.hp=minf(u.max_hp,u.hp+dt*4)
 					u.heal_flash=0.3
 		elif work.kind=="mines" and not work.used:

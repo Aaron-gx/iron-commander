@@ -419,7 +419,8 @@ func fire() -> bool:
 		last_message="无可服务目标"
 		if hit.target<0: return false
 		var friend: Dictionary=battle.squads[hit.target]
-		if not friend.allied or not friend.resting or battle.elapsed-friend.last_hit<5: return false
+		# 交战中也能救：脱离伤害 3 秒即可，正在休整的伤员放宽到 5 秒。
+		if not friend.allied or not battle._out_of_damage(friend,bool(friend.resting)): return false
 		if u.kind=="medic" and friend.kind in battle.Models.INFANTRY and friend.hp<friend.max_hp and camera.position.distance_to(hit.pos)<=150:
 			friend.hp=minf(friend.max_hp,friend.hp+10)
 			friend.heal_flash=1.4
