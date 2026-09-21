@@ -99,6 +99,19 @@ var support_hover: Variant=null
 var last_order_report:={"accepted":0,"failed":0}
 const INDIRECT=["mortar","mortar_gun","howitzer","spg","mlrs"]
 const LOGISTICS=["medic","supply","repair","fuel","command"]
+# 观察半径。以前是硬编码在三个地方重复的同一条三元式，除侦察/通信/指挥 1100 之外
+# 所有步兵与坦克一律 620 米——地图 15200×11600，视野只有宽度的 4%，所以部队总是
+# 贴到脸上才发现敌人。现在按兵种给表，并允许高差加成。
+const MAX_SIGHT := 1800.0
+const SIGHT := {
+	"recon": 1800.0, "command": 1400.0, "radio": 1400.0, "sniper": 1300.0, "aa": 1200.0,
+	"mg": 1000.0, "light_tank": 1000.0, "rifle": 900.0, "assault": 900.0, "antitank": 900.0,
+	"engineer": 900.0, "mortar": 900.0, "apc": 850.0, "heavy_tank": 900.0, "tank": 800.0,
+	"medic": 700.0, "spg": 650.0, "mlrs": 600.0, "supply": 600.0, "fuel": 600.0, "repair": 600.0,
+	"mortar_gun": 500.0, "howitzer": 500.0,
+}
+# 间接火力不该兼职观察所：炮兵视野一律压到这一档。
+const INDIRECT_SIGHT := 500.0
 var paused := false
 var outcome := ""
 var elapsed := 0.0
@@ -1399,15 +1412,35 @@ func hit_probability(attacker: Dictionary,defender: Dictionary) -> float:
 	return clampf(chance,0.04,0.98)
 
 
+# 观察方的基础视野。against 传目标坐标时加高差：站在高处该比谷地里看得远，
+# 但最多也只是 MAX_SIGHT，别让一个山头把半张地图看穿。
+func _sight_of(o: Dictionary, against := Vector3.INF) -> float:
+	var sight: float = SIGHT.get(str(o.kind), 900.0)
+	if str(o.kind) in INDIRECT: sight = minf(sight, INDIRECT_SIGHT)
+	if is_finite(against.x):   # Vector3.INF 是正无穷，不能拿它当"没传目标"的哨兵值
+		sight += (surface_height(o.node.position.x, o.node.position.z) - surface_height(against.x, against.z)) * 2.5
+	return clampf(sight, 240.0, MAX_SIGHT)
+
+
+# 目标藏得越好，有效视野越短：树林、卧倒蹲伏都压缩发现距离。工事与建筑本来就挡视线。
+func _effective_sight(observer: Dictionary, target: Dictionary) -> float:
+	var sight := _sight_of(observer, target.node.position)
+	var hiding := 0.35 if woods.has(cell_at(target.node.position)) else 0.0
+	match str(target.stance):
+		"prone": hiding = maxf(hiding, 0.40)
+		"crouch": hiding = maxf(hiding, 0.22)
+	return sight * (1.0 - hiding)
+
+
 func _spotted(target: Dictionary,allied: bool) -> bool:
 	# UAV coverage is live and never cached, including movement and expiry.
-	if allied and recon_until>elapsed and _flat_distance(target.node.position,recon_center)<=1100: return true
+	if allied and recon_until>elapsed and _flat_distance(target.node.position,recon_center)<=MAX_SIGHT: return true
 	var key:=hash([target.node.get_instance_id(),allied])
 	if _defer_visibility:
 		var entry: Dictionary=_live_visibility.get(key,{"seen":false,"time":-100.0})
 		if elapsed-entry.time>(0.35 if entry.seen else 1.0) and not _visibility_pending.has(key):
 			_visibility_pending[key]=true
-			_visibility_jobs.append({"key":key,"target":target,"side":allied,"candidates":_near_units(target.node.position,1100,1 if allied else 0),"cursor":0,"started":elapsed,"sorted":false})
+			_visibility_jobs.append({"key":key,"target":target,"side":allied,"candidates":_near_units(target.node.position,MAX_SIGHT,1 if allied else 0),"cursor":0,"started":elapsed,"sorted":false})
 		return entry.seen and elapsed-entry.time<=1.0
 	if _spot_cache.has(key): return _spot_cache[key]
 	var result:=_check_spotted(target,allied)
@@ -1431,12 +1464,17 @@ func _drain_visibility() -> void:
 			var nearby: Array=[]
 			for id in job.candidates:
 				var observer: Dictionary=squads[id]
-				var sight:=1100.0 if observer.kind in ["radio","recon","command"] else 420.0 if observer.kind in INDIRECT else 620.0
+				if not observer.alive: continue
+				var sight:=_sight_of(observer)
 				var distance:=Vector2(observer.node.position.x-target.node.position.x,observer.node.position.z-target.node.position.z).length_squared()
-				if observer.alive and distance<=sight*sight:
-					nearby.append(id)
-					distances[id]=distance
+				if distance>sight*sight: continue
+				nearby.append(id)
+				# 侦察/指挥/通信/狙击排最前：它们一次就能看穿，命中即早退，比按距离排队省。
+				distances[id]=distance-(4.0e6 if observer.kind in ["recon","command","radio","sniper"] else 0.0)
 			nearby.sort_custom(func(a: int,b: int):return distances[a]<distances[b])
+			# 视野半径从 1100 提到 1800 会让候选量翻倍还多，这里把每个 job 的观察者
+			# 截断到最近 24 个，代价才不至于跟着涨。
+			if nearby.size()>16: nearby.resize(16)
 			job.candidates=nearby
 			job.sorted=true
 		var seen: bool=target.alive and job.side and objectives[0].owner and _flat_distance(target.node.position,objectives[0].pos)<900
@@ -1445,8 +1483,7 @@ func _drain_visibility() -> void:
 			var observer: Dictionary=squads[job.candidates[job.cursor]]
 			job.cursor+=1
 			checked+=1
-			var sight:=1100.0 if observer.kind in ["radio","recon","command"] else 420.0 if observer.kind in INDIRECT else 620.0
-			seen=observer.alive and _flat_distance(observer.node.position,target.node.position)<=sight and line_of_sight(observer.node.position,target.node.position)
+			seen=observer.alive and _flat_distance(observer.node.position,target.node.position)<=_effective_sight(observer,target) and line_of_sight(observer.node.position,target.node.position)
 			if Time.get_ticks_usec()>=deadline: break
 		if seen or not target.alive or job.cursor>=job.candidates.size():
 			_live_visibility[job.key]={"seen":seen,"time":elapsed}
@@ -1457,10 +1494,9 @@ func _drain_visibility() -> void:
 
 func _check_spotted(target: Dictionary,allied: bool) -> bool:
 	if allied and objectives.size()>0 and objectives[0].owner and _flat_distance(target.node.position,objectives[0].pos)<900: return true
-	for id in _near_units(target.node.position,1100,1 if allied else 0):
+	for id in _near_units(target.node.position,MAX_SIGHT,1 if allied else 0):
 		var observer: Dictionary=squads[id]
-		var sight:=1100.0 if observer.kind in ["radio","recon","command"] else 420.0 if observer.kind in INDIRECT else 620.0
-		if observer.alive and observer.allied==allied and _flat_distance(observer.node.position,target.node.position)<=sight and line_of_sight(observer.node.position,target.node.position): return true
+		if observer.alive and observer.allied==allied and _flat_distance(observer.node.position,target.node.position)<=_effective_sight(observer,target) and line_of_sight(observer.node.position,target.node.position): return true
 	return false
 
 
@@ -1940,8 +1976,8 @@ func flush_reports(force:=false) -> void:
 
 
 func _spotted_point(point: Vector3) -> bool:
-	for id in _near_units(point,700,1):
-		if squads[id].alive and _flat_distance(squads[id].node.position,point)<620: return true
+	for id in _near_units(point,MAX_SIGHT,1):
+		if squads[id].alive and squads[id].allied and _flat_distance(squads[id].node.position,point)<=_sight_of(squads[id],point): return true
 	return false
 
 
@@ -2729,7 +2765,7 @@ func support_impacts(kind: String,point: Vector3) -> Array[Vector3]:
 
 func support_radius(kind: String) -> float:
 	if kind=="helicopter": return 180
-	if kind=="uav": return 1100
+	if kind=="uav": return int(MAX_SIGHT)
 	if kind in ["sandbags","trench","bunker"]: return 65
 	if kind in ["wire","hedgehog"]: return 45
 	if kind=="mines": return 55

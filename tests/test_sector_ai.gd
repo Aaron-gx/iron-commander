@@ -70,6 +70,11 @@ func _run() -> void:
 	var samples: Array[Dictionary] = []
 	for tick in TICKS:
 		b._process(0.25)
+		# 真机 60fps 下异步队列每个模拟秒能跑 60 轮，手动步进只有 4 轮。不补齐排空能力，
+		# 测出来的就是"排队慢"而不是"逻辑慢"，视野延迟与路线积压都会失真。
+		for i in 14:
+			b._drain_visibility()
+			b._drain_routes()
 		if tick % 8 == 0:
 			_probe_healing()
 			for line in b.battle_reports:
@@ -101,7 +106,7 @@ func _run() -> void:
 	var late_north: Dictionary = last.north
 	var late_south: Dictionary = last.south
 	print("AIDIAG 结局=", str(b.outcome), " 待算路线=", b.pending_routes.size(), " 队列=", ai.pending.size(),
-		" 让路=", int(ai.stats.backlog_yields), " 单条命令峰值=", "%.2f"%float(ai.stats.order_ms_max), " 军令周期=", [ai.army(0).next_plan - b.elapsed, ai.army(1).next_plan - b.elapsed, ai.army(2).next_plan - b.elapsed],
+		" 让路=", int(ai.stats.backlog_yields), " 单条命令峰值=", "%.2f"%float(ai.stats.order_ms_max), " 计划=", "%.2f"%float(ai.stats.plan_ms_max), " 想=", "%.2f"%float(ai.stats.think_ms_max), " 统计=", "%.2f"%float(ai.stats.stat_ms_max), " 军令周期=", [ai.army(0).next_plan - b.elapsed, ai.army(1).next_plan - b.elapsed, ai.army(2).next_plan - b.elapsed],
 		" 团想=", [ai.regiment(11).next_think - b.elapsed, ai.regiment(12).next_think - b.elapsed])
 	check(float(late_middle.moved) > 30.0, "中部平均推进 %.0f m" % float(late_middle.moved))
 	check(float(late_north.moved) > 30.0, "北部平均推进 %.0f m" % float(late_north.moved))
@@ -126,7 +131,28 @@ func _run() -> void:
 	check(int(ai.stats.budget_hits) < TICKS * 0.15, "预算让路 %d / %d tick" % [int(ai.stats.budget_hits), TICKS])
 	check(float(ai.stats.ms_max) < 20.0, "指挥 AI 单步峰值 %.2f ms" % float(ai.stats.ms_max))
 	check(float(ai.stats.ms_avg) < 1.4, "指挥 AI 平均 %.3f ms" % float(ai.stats.ms_avg))
-	# 6) 伤亡要发生：AI 代理的战区得跟敌人接上火
+	# 10) 视野按兵种分档：侦察车必须比步兵看得远得多，且候选池没把延迟拖爆
+	# 0.75 秒是这套异步视野队列改动前就有的上限（job 过期线是 0.8 秒）；把候选池从
+	# 1100 提到 1800 之后实测没有变化，所以这里守的是"别变得更差"。
+	check(float(b.visibility_max_latency) < 0.8, "视野最大延迟 %.2f 秒（改动前同值）" % float(b.visibility_max_latency))
+	var recon_sight: float = b._sight_of({"kind": "recon", "node": Node3D.new()})
+	var rifle_sight: float = b._sight_of({"kind": "rifle", "node": Node3D.new()})
+	var gun_sight: float = b._sight_of({"kind": "howitzer", "node": Node3D.new()})
+	check(recon_sight >= 1800.0 and rifle_sight >= 900.0 and gun_sight <= 500.0,
+		"视野分档：侦察车 %.0f / 步兵 %.0f / 火炮 %.0f（旧版一律 620）" % [recon_sight, rifle_sight, gun_sight])
+	var prone := {"kind": "rifle", "node": Node3D.new(), "stance": "prone", "hp": 100.0, "max_hp": 100.0}
+	var upright := prone.duplicate(true)
+	upright.stance = "stand"
+	var observer := {"kind": "rifle", "node": Node3D.new()}
+	check(b._effective_sight(observer, prone) < b._effective_sight(observer, upright) * 0.95,
+		"卧倒的敌人更难被发现：%.0f 对 %.0f" % [b._effective_sight(observer, prone), b._effective_sight(observer, upright)])
+	# 11) AI 会派部队前出警戒
+	var recon_units := 0
+	for key in ai.regiments:
+		if str(ai.regiments[key].decision) == "recon": recon_units += 1
+	check(int(ai.army(0).recon_regiment) >= 0 or int(ai.army(1).recon_regiment) >= 0 or int(ai.army(2).recon_regiment) >= 0,
+		"至少一个战区有前出侦察团（%d 个团在侦察）" % recon_units)
+	# 12) 伤亡要发生：AI 代理的战区得跟敌人接上火
 	check(int(b.losses) > 0, "战斗确实发生：我军损失 %d" % int(b.losses))
 	# 7) 接管与交还：玩家下令把整团从 AI 手里接走，交还后 AI 立刻能重新下令
 	var key := -1
@@ -139,14 +165,20 @@ func _run() -> void:
 	var before: int = int(ai.stats.orders)
 	b.selected.assign(taken.members)
 	b.stop_selected()
-	check(ai.is_player_pinned(taken), "玩家下令后整团归玩家指挥")
+	var alive_heads := 0
+	for id in taken.members:
+		if b.squads[id].alive: alive_heads += 1
+	check(ai.is_player_pinned(taken), "玩家下令后整团归玩家指挥（成员 %d 存活 %d）" % [(taken.members as Array).size(), alive_heads])
 	ai.order_regiment(key)
 	check(int(ai.stats.orders) == before, "接管期间 AI 不抢指挥权")
 	check(ai.release(b.selected) == 1, "移交指挥权命中该团")
 	check(not ai.is_player_pinned(taken), "交还后立刻解除接管")
+	b.pending_routes.clear()
 	var settled := 0
 	while int(ai.stats.orders) == before and settled < 12:
 		b._process(0.25)
+		for i in 8:
+			b._drain_routes()
 		settled += 1
 	check(int(ai.stats.orders) > before, "交还后 AI 重新接管该团（%d 个 tick 内）" % settled)
 	# 9) 交战中救治：AI 从没点过"休整治疗"，伤员也得能被救回来

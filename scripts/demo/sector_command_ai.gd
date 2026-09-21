@@ -11,7 +11,7 @@ extends RefCounted
 var battle: Node3D
 # AI 正在替玩家下令的窗口：这期间选择集是临时换出去的，HUD 刷新与征调必须让路。
 var applying := false
-var stats := {"budget_hits": 0, "orders": 0, "planned": 0, "backlog_yields": 0, "order_ms_max": 0.0, "verbose": false, "sector_orders": {},
+var stats := {"budget_hits": 0, "orders": 0, "planned": 0, "backlog_yields": 0, "order_ms_max": 0.0, "plan_ms_max": 0.0, "think_ms_max": 0.0, "stat_ms_max": 0.0, "verbose": false, "sector_orders": {},
 	"ms_avg": 0.0, "ms_max": 0.0, "steps": 0}
 
 const ARMY_PERIOD := 8.0
@@ -26,6 +26,8 @@ const ROUTE_BACKLOG_SLACK := 200.0
 const ROUTE_BACKLOG_RATIO := 1.25
 # 排队上限只防失控，不能小到让后面的战区永远轮不到。
 const PENDING_CAP := 24
+# 一次想完 63 个团会在同一个 tick 里堆出十毫秒级的尖峰，所以按游标切片轮转。
+const THINK_SLICE := 20
 const RECONCILE_PERIOD := 6.0
 # 重扫按时间而不是按个数切：机器慢就多切几片，保证任何机器上都不会出现一次长停顿。
 const RECONCILE_SLICE_USEC := 600
@@ -44,6 +46,8 @@ var _rolls: Dictionary = {}
 var _reconcile_cursor := -1
 var _window_id := 0
 var _backlog_ema := 0.0
+var _keys: Array[int] = []
+var _think_cursor := 0
 
 
 func _army(sector: int) -> Dictionary:
@@ -53,7 +57,7 @@ func _army(sector: int) -> Dictionary:
 			"doctrine_locked": false, "main_objective": -1, "secondary_objective": -1,
 			"threat": 0.0, "strength": 0.0, "ratio": 1.0, "committed": 0.0, "center": Vector3.ZERO,
 			"contested_since": {}, "reserve_divisions": [], "reserve_committed": false, "reserve_due": 0.0,
-			"next_plan": 0.0, "jump": Vector3.ZERO, "posture": "警戒", "order": "", "contested_count": 0, "forward": 1100.0})
+			"next_plan": 0.0, "jump": Vector3.ZERO, "posture": "警戒", "order": "", "contested_count": 0, "forward": 1100.0, "recon_regiment": -1})
 	return armies[sector]
 
 
@@ -86,8 +90,8 @@ func _new_regiment(key: int) -> Dictionary:
 		"strength": 0.0, "loss_ratio": 1.0, "suppression": 0.0, "full_hp": 0.0,
 		"hp_sum": 0.0, "n": 0, "sup_sum": 0.0, "enemy_hp_sum": 0.0, "enemy_n": 0,
 		"objective": -1, "goal": Vector3.ZERO, "way": "", "decision": "", "focus": -1,
-		"next_think": 0.0, "queued": false, "last_order": "", "last_goal": Vector3.ZERO, "last_focus": -1, "last_order_at": -99.0,
-		"refit_until": 0.0}
+		"next_think": 0.0, "queued": false, "pinned": false, "pinned_now": false, "last_order": "", "last_goal": Vector3.ZERO, "last_focus": -1, "last_order_at": -99.0,
+		"refit_until": 0.0, "recon_until": 0.0}
 
 
 # 兵种决定团级角色：火力与后勤不该跟着步兵一起冲锋。查询结果缓存：reconcile 每次
@@ -178,10 +182,33 @@ func _finish_reconcile() -> void:
 		if float(d.next_plan) <= 0.0: d.next_plan = now + float(int(key) % 9) * 0.5
 	for i in range(pending.size() - 1, -1, -1):
 		if not regiments.has(pending[i]): pending.remove_at(i)
+	_keys.clear()
+	for key in regiments: _keys.append(int(key))
+	_think_cursor = _think_cursor % maxi(1, _keys.size())
 	_reconcile_next = now + RECONCILE_PERIOD
 	_stats_next = maxf(_stats_next, now + STATS_PERIOD)
 	if stats.verbose:
 		print("COMMANDAI | armies=%d divisions=%d regiments=%d" % [armies.size(), divisions.size(), regiments.size()])
+
+
+# 前出侦察：离主攻目标最近的线团再往前 400 米撒一道屏，主力还在 620~900 米
+# 对视时它已经先看见敌人。固守、目标已在交火、或该团被玩家接管时都不派。
+func _pick_recon_regiment(a: Dictionary) -> int:
+	if str(a.doctrine) == "defend": return -1
+	var objective: Dictionary = _objective(int(a.main_objective))
+	if objective.is_empty() or bool(objective.get("contested", false)): return -1
+	var best := -1
+	var best_distance := INF
+	for key in regiments:
+		var r: Dictionary = regiments[key]
+		if int(r.sector) != int(a.sector): continue
+		if str(r.role) != "line" or is_player_pinned(r): continue
+		if _is_reserve_division(_division(int(r.sector), int(r.company))): continue
+		var distance: float = battle._flat_distance(r.center, objective.pos)
+		if distance < best_distance:
+			best_distance = distance
+			best = int(key)
+	return best
 
 
 # 空的整建制裁撤后师也跟着消失，否则面板会列出早就不存在的师。
@@ -211,6 +238,9 @@ func accumulate(u: Dictionary) -> void:
 		r.hp_sum += u.hp
 		r.n += 1
 		r.sup_sum += u.suppression
+		# 玩家时标顺手记在这里：think 阶段每个团都要问一遍"归不归玩家"，
+		# 逐成员扫一遍就是 63×48 次字典读，改成这趟车上一次算好。
+		if float(u.get("player_until", 0.0)) > battle.elapsed: r.pinned = true
 	else:
 		r.enemy_hp_sum += u.hp
 		r.enemy_n += 1
@@ -229,6 +259,8 @@ func finalize_stats() -> void:
 	var heads := 0
 	for key in regiments:
 		var r: Dictionary = regiments[key]
+		r.pinned_now = bool(r.pinned)
+		r.pinned = false
 		if int(r.n) > 0:
 			r.strength = float(r.hp_sum)
 			r.loss_ratio = clampf(float(r.hp_sum) / maxf(1.0, float(r.full_hp)), 0.0, 1.0)
@@ -359,6 +391,7 @@ func _plan_army(a: Dictionary, now: float) -> void:
 		a.reserve_committed = true
 		battle.log_event("%s集团军：投入预备队 %d 个师（敌方兵力 %.0f，我方 %.0f）" % [a.name, reserve_ready, a.threat, a.strength])
 	a.order = "主攻 %s" % _objective(best).get("name", "无")
+	a.recon_regiment = _pick_recon_regiment(a)
 
 
 # 跨战区直接 -INF：否则三个集团军会全往中央的指挥旗挤，北、南各自门口不打仗。
@@ -400,7 +433,12 @@ func plan_divisions(now: float) -> void:
 
 # 团级决策树：顺序即优先级。返回 true 表示与上一条命令不同，需要重新下令。
 func think_regiments(now: float) -> void:
-	for key in regiments:
+	if _keys.is_empty(): return
+	var scanned := 0
+	while scanned < THINK_SLICE and scanned < _keys.size():
+		var key: int = _keys[(_think_cursor + scanned) % _keys.size()]
+		scanned += 1
+		if not regiments.has(key): continue
 		var r: Dictionary = regiments[key]
 		# 已排队的跳过而不是中断，否则永远只轮到字典里最前面的几个团，
 		# 后面的战区整场仗都等不到一道命令。
@@ -408,8 +446,9 @@ func think_regiments(now: float) -> void:
 		if pending.size() >= PENDING_CAP: break
 		if now < float(r.next_think): continue
 		r.next_think = now + REGIMENT_PERIOD
-		if is_player_pinned(r): continue
-		if _decide(r): _enqueue(int(key))
+		if bool(r.pinned_now) or bool(r.pinned): continue
+		if _decide(r): _enqueue(key)
+	_think_cursor = (_think_cursor + scanned) % maxi(1, _keys.size())
 
 
 func _decide(r: Dictionary) -> bool:
@@ -420,6 +459,11 @@ func _decide(r: Dictionary) -> bool:
 	var objective: Dictionary = _objective(int(d.get("objective", -1)))
 	var decision := "march"
 	var goal: Vector3 = r.rally
+	# 玩家手动派出的侦察组 30 秒内不被周期决策改回去，否则刚推出去就被拉回队列。
+	if now < float(r.recon_until) and str(r.role) == "line":
+		r.decision = "recon"
+		r.goal = _recon_goal(r, _objective(int(r.objective)))
+		return str(r.last_order) != "recon" or r.goal.distance_squared_to(r.last_goal) > 1.0
 	# 友方比敌军更惜命（敌方阈值 0.28）：被打残的团自行后撤休整，到期再尝试机动。
 	if (float(r.loss_ratio) < 0.45 or float(r.suppression) > 0.55) or (str(r.decision) == "rest" and now < float(r.refit_until)):
 		decision = "rest"
@@ -434,6 +478,9 @@ func _decide(r: Dictionary) -> bool:
 	elif str(r.role) == "fire":
 		decision = "fire"
 		goal = _fire_position(r, objective)
+	elif int(a.recon_regiment) == int(r.key):
+		decision = "recon"
+		goal = _recon_goal(r, objective)
 	elif str(d.get("way", "")) == "主攻" or bool(objective.get("contested", false)):
 		decision = "assault"
 		goal = objective.pos if not objective.is_empty() else r.goal
@@ -448,6 +495,15 @@ func _decide(r: Dictionary) -> bool:
 	r.way = str(d.get("way", ""))
 	r.objective = int(d.get("objective", -1))
 	return true
+
+
+# 侦察位置：主攻轴线上再向前 400 米。
+func _recon_goal(r: Dictionary, objective: Dictionary) -> Vector3:
+	if objective.is_empty(): return r.center
+	var axis: Vector3 = objective.pos - _army(int(r.sector)).center
+	axis.y = 0.0
+	if axis.length_squared() < 1.0: return objective.pos
+	return objective.pos + axis.normalized() * 400.0
 
 
 # 火力团不跟步兵一起冲锋：退到目标约 0.78 倍射程的自家一侧，停车展开就能打。
@@ -525,16 +581,44 @@ func sector_summary(sector: int) -> Dictionary:
 		"strength": float(a.strength), "threat": float(a.threat)}
 
 
+# 玩家侧显式命令：把选中部队沿本战区主攻方向再向前出 400 米侦察。
+func recon_forward(ids: Array) -> int:
+	var touched := 0
+	var seen: Dictionary = {}
+	for id in ids:
+		var u: Dictionary = battle.squads[id]
+		if not u.allied: continue
+		var key: int = _regiment_key(u)
+		if seen.has(key) or not regiments.has(key): continue
+		seen[key] = true
+		var r: Dictionary = regiments[key]
+		var objective: Dictionary = _objective(int(_army(int(u.get("sector", 0))).main_objective))
+		if objective.is_empty(): continue
+		r.objective = int(_army(int(u.get("sector", 0))).main_objective)
+		r.decision = "recon"
+		r.goal = _recon_goal(r, objective)
+		r.recon_until = battle.elapsed + 30.0
+		_enqueue(key, true)
+		touched += 1
+	return touched
+
+
 func step(dt: float) -> void:
 	if battle == null or battle.paused or str(battle.outcome) != "": return
 	var start := Time.get_ticks_usec()
 	var now: float = battle.elapsed
 	if now >= _reconcile_next: _reconcile_begin()
 	if _reconcile_cursor >= 0: _reconcile_slice()
+	var phase := Time.get_ticks_usec()
 	finalize_stats()
+	stats.stat_ms_max = maxf(float(stats.stat_ms_max), float(Time.get_ticks_usec() - phase) / 1000.0)
+	phase = Time.get_ticks_usec()
 	plan_armies(now)
 	plan_divisions(now)
+	stats.plan_ms_max = maxf(float(stats.plan_ms_max), float(Time.get_ticks_usec() - phase) / 1000.0)
+	phase = Time.get_ticks_usec()
 	think_regiments(now)
+	stats.think_ms_max = maxf(float(stats.think_ms_max), float(Time.get_ticks_usec() - phase) / 1000.0)
 	# "什么时候想"在上层排，"什么时候做"在这里按预算放行；路线队列积压就先让路。
 	# 预算只约束下令，不能把前面重扫与统计的时间也算进去，否则永远轮不到发令。
 	_backlog_ema += (float(battle.pending_routes.size()) - _backlog_ema) * 0.1
