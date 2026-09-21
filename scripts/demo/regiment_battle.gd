@@ -1794,6 +1794,8 @@ func _update_objectives(dt: float) -> void:
 			if not u.alive or _flat_distance(u.node.position,o.pos)>165: continue
 			if u.allied and u.kind in Models.INFANTRY: friends+=1
 			elif not u.allied: enemies+=1
+			o.allied_near=friends
+			o.enemy_near=enemies
 		o.contested=friends>0 and enemies>0
 		if friends>0 and enemies==0: o.progress=minf(30,o.progress+dt)
 		elif i==2: o.progress=0.0
@@ -1892,7 +1894,10 @@ func _spotted_point(point: Vector3) -> bool:
 	return false
 
 
-func _refresh_selection(takeover := true) -> void:
+# 选中本身不等于接管：编制流程会在开局按兵种自动圈人，若"选到即钉住"就会在玩家什么都没
+# 做的情况下把三个战区的 AI 一起停掉 20 秒。只有真下令（issue/stop/rest/retreat/stance/
+# support/路线确认）才算玩家要亲手带这支部队。
+func _refresh_selection() -> void:
 	if not selected.is_empty():
 		var sector: int=squads[selected[0]].get("sector",0)
 		var one_sector:=true
@@ -1904,9 +1909,6 @@ func _refresh_selection(takeover := true) -> void:
 	_selection_lookup.clear()
 	for id in selected: _selection_lookup[id]=true
 	for id in squads.size(): squads[id].ring.visible = squads[id].alive and _selection_lookup.has(id) and selected.size()<=48
-	# 小批量选择说明玩家真的要亲手带这支部队；整战区圈选只是切 UI 作用域，不该顺手
-	# 把 AI 关掉。AI 自己换 selected 下令时传 false。
-	if takeover and selected.size() <= 96: mark_player_control(selected)
 	_update_hud()
 
 

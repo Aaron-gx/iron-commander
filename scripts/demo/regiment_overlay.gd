@@ -208,8 +208,7 @@ func _ready() -> void:
 				var camera:=get_viewport().get_camera_3d()
 				camera.position=center+Vector3(0,700,800)
 				camera.look_at(center)
-			# 切战区只是换作用域，不该顺手把 AI 关掉 20 秒。
-			battle._refresh_selection(false))
+			battle._refresh_selection())
 	var request:=OptionButton.new()
 	request.add_item("基地征调")
 	for kind in ["apc","tank","attack_plane","supply"]:
@@ -230,7 +229,129 @@ func _ready() -> void:
 	resource_status.size=Vector2(750,30)
 	resource_status.autowrap_mode=TextServer.AUTOWRAP_OFF
 	add_child(resource_status)
+	_build_posture()
 	_build_reports()
+
+
+const DOCTRINE_KEYS := ["defend", "alert", "attack"]
+
+var posture_panel: PanelContainer
+var posture_body: VBoxContainer
+var posture_rows: Array[Dictionary] = []
+var posture_cost: Label
+var posture_toggle: Button
+
+
+# 司令部面板：三个战区各自在干什么、用什么条令、还有多少部队在玩家手里。
+# 数据只从 command_ai 的 3 军 63 团里取，一次都不遍历 squads。
+func _build_posture() -> void:
+	posture_panel=_panel()
+	posture_panel.name="SectorPosture"
+	posture_panel.position=Vector2(246,216)
+	posture_panel.custom_minimum_size=Vector2(700,0)
+	posture_panel.size=Vector2(700,206)
+	posture_panel.mouse_filter=Control.MOUSE_FILTER_STOP
+	add_child(posture_panel)
+	var column:=VBoxContainer.new()
+	column.add_theme_constant_override("separation",1)
+	posture_panel.add_child(column)
+	var head:=HBoxContainer.new()
+	column.add_child(head)
+	posture_toggle=_button(head,"战区态势","展开/收起司令部面板；不在场的战区由 AI 代理指挥",func(): _toggle_posture())
+	# 单行标题不许换行：一旦按词自动折行，标签会被挤成一列竖排文字，把整个面板顶高几百像素。
+	var caption:=_label(" · 不在场的战区由司令部代理指挥",15)
+	caption.autowrap_mode=TextServer.AUTOWRAP_OFF
+	caption.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	caption.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	head.add_child(caption)
+	posture_body=VBoxContainer.new()
+	posture_body.add_theme_constant_override("separation",1)
+	column.add_child(posture_body)
+	for sector in 3:
+		var index: int=sector
+		var row1:=HBoxContainer.new()
+		row1.add_theme_constant_override("separation",4)
+		posture_body.add_child(row1)
+		var pick:=_button(row1,battle.SECTOR_NAMES[index]+"集团军","只选中该战区我军并把镜头带过去",func():
+			battle.select_sector(index)
+			_jump_to_sector(index))
+		pick.custom_minimum_size.x=132
+		var doctrine:=OptionButton.new()
+		doctrine.custom_minimum_size.x=104
+		for key in DOCTRINE_KEYS:
+			doctrine.add_item(battle.command_ai.DOCTRINE[key].name)
+			doctrine.set_item_tooltip(doctrine.item_count-1,"指定后不再自动切换；改条令最长约 10 秒传导到班")
+		doctrine.item_selected.connect(func(item: int): battle.command_ai.set_doctrine(index, DOCTRINE_KEYS[item]))
+		row1.add_child(doctrine)
+		var info:=_label("",15)
+		info.autowrap_mode=TextServer.AUTOWRAP_OFF
+		row1.add_child(info)
+		var row2:=_label("",14)
+		row2.autowrap_mode=TextServer.AUTOWRAP_OFF
+		row2.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		row2.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		posture_body.add_child(row2)
+		posture_rows.append({"pick": pick, "doctrine": doctrine, "info": info, "order": row2})
+	var quick:=HBoxContainer.new()
+	quick.add_theme_constant_override("separation",4)
+	posture_body.add_child(quick)
+	_button(quick,"全面交 AI 代理","所有战区由司令部代理指挥，玩家此前的手动命令立即让位",func():
+		battle.command_ai.release_all()
+		battle.notice="全部部队已交战区 AI 代理")
+	_button(quick,"全部由我指挥","停用战区 AI 代理，全军归玩家亲手指挥",func():
+		battle.command_ai.take_over_all()
+		battle.notice="全部部队已由玩家接管，战区 AI 暂停")
+	_button(quick,"选中部队交还","把当前选中的部队交回战区 AI 代理",func():
+		var touched: int=battle.command_ai.release(battle.selected)
+		battle.notice="已交还 %d 个团"%touched)
+	posture_cost=_label("",13)
+	posture_cost.autowrap_mode=TextServer.AUTOWRAP_OFF
+	posture_cost.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	posture_body.add_child(posture_cost)
+	move_child(posture_panel,tablet_shade.get_index())
+
+
+func _toggle_posture() -> void:
+	posture_body.visible=not posture_body.visible
+	posture_toggle.text="战区态势" if posture_body.visible else "战区态势（已收起）"
+
+
+func _jump_to_sector(sector: int) -> void:
+	var a: Dictionary=battle.command_ai.army(sector)
+	var focus: Vector3=a.jump
+	if float(a.strength)<=0.0:
+		focus=Vector3.ZERO
+		for id in battle.squads.size():
+			var u: Dictionary=battle.squads[id]
+			if u.alive and u.allied and u.get("sector",0)==sector: focus+=u.node.position
+		focus/=maxf(1.0,float(battle.selected.size()))
+	var camera:=get_viewport().get_camera_3d()
+	camera.position=focus+Vector3(0,700,800)
+	camera.look_at(focus)
+
+
+func _refresh_posture() -> void:
+	if posture_rows.is_empty(): return
+	if not posture_body.visible: return
+	var ai=battle.command_ai
+	for sector in 3:
+		var row: Dictionary=posture_rows[sector]
+		var summary: Dictionary=ai.sector_summary(sector)
+		var info: Label=row.info
+		var pick: Button=row.pick
+		var order_label: Label=row.order
+		var doctrine: OptionButton=row.doctrine
+		info.text="兵力 %.0fk · 敌我 %.2f · %d 团 · 预备%s"%[
+			float(summary.strength)/1000.0, float(summary.ratio), int(summary.regiments),
+			"已投入" if bool(summary.reserve) else "未投入"]
+		var held: String="AI 代理" if int(summary.pinned)==0 else "玩家指挥中 %ds"%int(summary.seconds)
+		order_label.text="%s · %s · %s"%[summary.posture,held,"；".join(summary.orders) if summary.orders.size()>0 else "等待命令"]
+		pick.text="%s集团军%s"%[battle.SECTOR_NAMES[sector],"·玩家指定" if bool(summary.locked) else ""]
+		var wanted: int=DOCTRINE_KEYS.find(str(ai.army(sector).doctrine))
+		if wanted>=0 and doctrine.selected!=wanted: doctrine.select(wanted)
+	var costs: Dictionary=battle.frame_costs
+	posture_cost.text="指挥AI 峰值 %.2f ms · 下令 %d · 计划 %d · 预算让路 %d"%[
+		float(costs.get("command_ai",0.0)), int(ai.stats.orders), int(ai.stats.planned), int(ai.stats.budget_hits)]
 
 
 func _build_reports() -> void:
@@ -610,6 +731,7 @@ func refresh() -> void:
 	if scope!=_scope_text:
 		_scope_text=scope
 		scope_label.text=scope
+	_refresh_posture()
 	var states := {}
 	var holding := 0
 	for id in battle.selected:
@@ -753,7 +875,8 @@ func _show_briefing() -> void:
 	var dialog := AcceptDialog.new()
 	dialog.title = "河谷夺旗战 · 作战简报"
 	dialog.dialog_text = "双方各1266个单位：1200名步兵、66件装备，分布于北、中、南三个战区。\n12处据点：粮食恢复、弹药补充、零件维修、燃料补给；控制军事基地后可用库存征调装备。争夺期间停止产出。\n\n胜利：步兵在指挥旗165米圈内，清除争夺守军后连续控制30秒。中断会重新计时；击溃守军不会提前结束。\n\n默认推进并还击：保持指定目标，受袭时短暂停步反击再继续。姿态自动调整。炮兵停车展开后射击。右键敌人则前往射击位置。\n\n左侧预置迫击炮、重迫击炮、精确射手和医疗分队；兵种菜单显示数量。Shift/Ctrl或多选开关组合编组。本战区全军按钮与 Ctrl+A 选择当前战区含车辆在内的所有我军，三军全选才跨区。\n每个编组、排和班均可独立休整或恢复，不受当前全军选择影响。休整、治疗、行军和伤员数持续更新。\n\n航空与工事：选支援后，移动鼠标查看作用圈和十字落点，左键确认。已确认位置保留标记，右下角战术范围开关控制这些显示。\n\n医疗兵治疗150米内脱离伤害5秒的休整伤员，阵亡不可复活。南桥提供休整补给，观察哨提供炮兵观察。\n\nWASD平移、QE升降、中键环视、滚轮缩放、P键暂停，接管步兵时空格跳跃、C蹲伏、R换弹。飞机鼠标只瞄准，A/D转向、W/S油门、Q/E升降，自动保持安全高度。平板隔离镜头输入。\n本关参考现代合成部队分工进行缩编，不对应某国真实完整编制。"
-	dialog.dialog_text+="\n\n战区指挥：先选中部、北部或南部，再用底部连队及左侧排班按钮；按钮显示当前战区。\"本战区全军\"与 Ctrl+A 只圈当前战区，三军全选（按钮或 Shift+Ctrl+A）才跨区；框选同样限定在当前战区，按住 Alt 拖动才放开。顶栏\"作用域\"随时显示当前能选到谁。\n各班按独立阵位展开，班长协调快慢、阵亡后由存活队员接替。桥梁等狭窄地带缩成纵列，过桥后恢复阵位。占点只派一个突击班进入，其余外围警戒。东侧纵深司令部由预备排守卫。\n右侧战报记录命令、据点争夺与得失、队长接替及每5秒交战汇总，可滚动查阅或收起。"
+	dialog.dialog_text+="\n\n指挥层级：不在场的战区由司令部代理指挥，按集团军（战区）→师（连）→团（排）逐级授权，班与兵仍由班长自行展开。司令部每 8 秒定主攻与助攻方向，师每 5 秒分派目标，团每 3.5 秒决定突击、推进、火力、警戒或后撤休整；打残的团自行后撤休整，预备队（第 6 师，固守时含第 5 师）在战线告急时投入。命令经逐级下达，最长约 10 秒才传导到班，这段时间内没动不是卡顿。玩家一下令，该团即归玩家指挥，20 秒无新命令自动交还；选中而不命令不算接管。左上\"战区态势\"面板可看每个战区在做什么，并能指定条令（指定后不再自动切换）。"
+	dialog.dialog_text+="\n\n各班按独立阵位展开，班长协调快慢、阵亡后由存活队员接替。桥梁等狭窄地带缩成纵列，过桥后恢复阵位。占点只派一个突击班进入，其余外围警戒。东侧纵深司令部由预备排守卫。\n右侧战报记录命令、据点争夺与得失、队长接替及每5秒交战汇总，可滚动查阅或收起；带\"司令部\"前缀的是 AI 代理下达的命令。"
 	dialog.dialog_text+="\n\n通行规则：主河只有 7 座桥能通过，桥面是唯一允许徒步穿越主河的地点；东、西两侧各有一条支流，每条 4 处桥渡口，其余河段一律过不去。建筑、雷区与已完工事会封住周边，桥墩本身不阻挡桥面。地图边缘山体与坡度超过 1.5 的陡岸不可攀登。布雷、炸毁建筑或修筑工事都会即时改道。\n路线规划：左键连续落点、右键或回车确认、退格撤销上一个路标、Esc 取消。某一段走不通时其余路标仍然保留，提示会指出第几段、卡在哪种阻挡、距起点多少米；只需撤销那一个路标重落，不必从头再来。"
 	dialog.min_size = Vector2i(700, 600)
 	add_child(dialog)

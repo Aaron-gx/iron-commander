@@ -37,6 +37,8 @@ func step(dt: float) -> void:
 			if u.allied: allied_count+=1
 			else: enemy_count+=1
 		var both_present:=allied_count>0 and enemy_count>0
+		objective.allied_near=allied_count
+		objective.enemy_near=enemy_count
 		objective.contested=both_present or (objective.side==1 and enemy_count>0) or (objective.side== -1 and allied_count>0)
 		if not both_present:
 			if allied_count>0: objective.control=minf(30,objective.control+dt)
