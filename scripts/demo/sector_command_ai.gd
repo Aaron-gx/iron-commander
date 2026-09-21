@@ -11,6 +11,10 @@ extends RefCounted
 var battle: Node3D
 # AI 正在替玩家下令的窗口：这期间选择集是临时换出去的，HUD 刷新与征调必须让路。
 var applying := false
+# 关掉后一步都不做，用于对照压测；面板上的"全部由我指挥"走接管标记，不是这里。
+var enabled := true
+# 只关掉自主决策（统计与花名册照跑），用于"人工下同等命令"的对照压测。
+var autonomy := true
 var stats := {"budget_hits": 0, "orders": 0, "planned": 0, "backlog_yields": 0, "order_ms_max": 0.0, "plan_ms_max": 0.0, "think_ms_max": 0.0, "stat_ms_max": 0.0, "verbose": false, "sector_orders": {},
 	"ms_avg": 0.0, "ms_max": 0.0, "steps": 0}
 
@@ -110,6 +114,7 @@ func _role_of(kind: String) -> String:
 # 敌方兵力不在这扫，由 accumulate 从战斗分帧循环里喂进来。重扫本身切片摊到几个
 # 0.25s 的 tick 上，否则一次整表扫描就是一个 20ms 的可见卡顿。
 func reconcile() -> void:
+	if not enabled: return
 	_reconcile_begin()
 	while _reconcile_cursor >= 0:
 		_reconcile_slice(true)
@@ -228,6 +233,7 @@ func _rebuild_divisions() -> void:
 
 # 战力统计挂在既有的分帧战斗循环里，绝不新开一次全量遍历。
 func accumulate(u: Dictionary) -> void:
+	if not enabled: return
 	# 分帧扫描的一轮和统计窗口不严格对齐，不去重就会把同一单位累加两次。
 	if int(u.get("ai_window", -1)) == _window_id: return
 	u.ai_window = _window_id
@@ -604,7 +610,7 @@ func recon_forward(ids: Array) -> int:
 
 
 func step(dt: float) -> void:
-	if battle == null or battle.paused or str(battle.outcome) != "": return
+	if not enabled or battle == null or battle.paused or str(battle.outcome) != "": return
 	var start := Time.get_ticks_usec()
 	var now: float = battle.elapsed
 	if now >= _reconcile_next: _reconcile_begin()
@@ -613,11 +619,12 @@ func step(dt: float) -> void:
 	finalize_stats()
 	stats.stat_ms_max = maxf(float(stats.stat_ms_max), float(Time.get_ticks_usec() - phase) / 1000.0)
 	phase = Time.get_ticks_usec()
-	plan_armies(now)
-	plan_divisions(now)
+	if autonomy:
+		plan_armies(now)
+		plan_divisions(now)
 	stats.plan_ms_max = maxf(float(stats.plan_ms_max), float(Time.get_ticks_usec() - phase) / 1000.0)
 	phase = Time.get_ticks_usec()
-	think_regiments(now)
+	if autonomy: think_regiments(now)
 	stats.think_ms_max = maxf(float(stats.think_ms_max), float(Time.get_ticks_usec() - phase) / 1000.0)
 	# "什么时候想"在上层排，"什么时候做"在这里按预算放行；路线队列积压就先让路。
 	# 预算只约束下令，不能把前面重扫与统计的时间也算进去，否则永远轮不到发令。
