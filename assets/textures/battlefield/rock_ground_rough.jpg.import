@@ -16,7 +16,7 @@ dest_files=["res://.godot/imported/rock_ground_rough.jpg-ee9bbea6b13a8f6bf65cef3
 [params]
 
 compress/mode=0
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

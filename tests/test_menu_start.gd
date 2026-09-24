@@ -32,9 +32,19 @@ func _ready() -> void:
 		event.position = position
 		event.pressed = pressed
 		get_viewport().push_input(event,true)
-	for frame in 10: await get_tree().process_frame
-	var battle := get_tree().current_scene
-	check(battle.scene_file_path == "res://scenes/demo/grand_battlefield_3d.tscn", "mouse click loads playable battlefield")
+	# 战场改为分帧构建后，"点完等固定 10 帧"不再等于"场景已就绪"。
+	# 必须等场景自报 build_done，否则会读到只建了一半的战场。
+	var battle: Node = null
+	for frame in 1800:
+		await get_tree().process_frame
+		var current := get_tree().current_scene
+		if current != null and current.scene_file_path == "res://scenes/demo/grand_battlefield_3d.tscn" \
+				and bool(current.get("build_done")):
+			battle = current
+			break
+	if battle == null:
+		battle = get_tree().current_scene
+	check(battle != null and battle.scene_file_path == "res://scenes/demo/grand_battlefield_3d.tscn", "mouse click loads playable battlefield")
 	if battle.has_method("force_stats"):
 		battle.paused = true
 		check(battle.squads.size() == 2532 and battle.allied_initial == battle.enemy_initial and battle.hud.is_visible_in_tree(), "balanced battlefield units and HUD initialized")

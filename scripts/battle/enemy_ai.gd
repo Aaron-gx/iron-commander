@@ -8,6 +8,14 @@ var active := false
 var alerted := false
 var last_known_player_pos := Vector2.ZERO
 
+# ==================== 多人 / 确定性 ====================
+## 本对局上下文：用于固定顺序遍历（替代 get_nodes_in_group）
+var ctx: SimContext = null
+## true 时不由 _process 自驱，改由固定 tick 调用 sim_step()
+var sim_driven := false
+## 本 AI 的敌对阵营（合作战 = 0 即玩家方；PvP 下 AI 停用）
+var target_team := Unit.Team.PLAYER
+
 var _think_timer := 0.0
 
 
@@ -22,6 +30,13 @@ func activate(p_units: Array) -> void:
 
 
 func _process(delta: float) -> void:
+	if sim_driven:
+		return
+	sim_step(delta)
+
+
+## 固定 tick 决策节拍：0.4s 恰为 4 个 10Hz tick，保证各端 AI 行为一致。
+func sim_step(delta: float) -> void:
 	if not active or units.is_empty():
 		return
 	_think_timer -= delta
@@ -73,7 +88,7 @@ func _unit_think(u: Unit, players: Array) -> void:
 		_truck_think(u, players)
 		return
 	if u._target_valid():
-		_check_mortar_retreat(u)
+		_check_mortar_retreat(u, players)
 		return
 	var nearest: Unit = null
 	var nd := INF
@@ -103,7 +118,7 @@ func _unit_think(u: Unit, players: Array) -> void:
 			if dir.length() < 0.01:
 				dir = Vector2.LEFT
 			u.order_move(nearest.position + dir * max_range * 0.8 * BattleMap.TILE, true)
-	_check_mortar_retreat(u)
+	_check_mortar_retreat(u, players)
 
 
 func _tank_think(u: Unit, players: Array) -> void:
@@ -145,9 +160,8 @@ func _truck_think(u: Unit, players: Array) -> void:
 	# 跟随友军大部队后方（敌军居东，后方为东侧）
 	var centroid := Vector2.ZERO
 	var combat_units := 0
-	for n in get_tree().get_nodes_in_group("units"):
-		var f := n as Unit
-		if f == null or f.dead or f.team != Unit.Team.ENEMY or f == u or f.def.id == "supply_truck":
+	for f in _units():
+		if f == null or f.dead or int(f.team) == target_team or f == u or f.def.id == "supply_truck":
 			continue
 		centroid += f.position
 		combat_units += 1
@@ -161,10 +175,10 @@ func _truck_think(u: Unit, players: Array) -> void:
 		u.order_move(dest)
 
 
-func _check_mortar_retreat(u: Unit) -> void:
+## `players` 由 `_think()` 一次算好后透传，避免每个单位都重新做一次 O(n) 全表扫描。
+func _check_mortar_retreat(u: Unit, players: Array) -> void:
 	if u.def.id != "infantry_mortar":
 		return
-	var players := _alive_players()
 	if players.is_empty():
 		return
 	var nearest: Unit = null
@@ -183,8 +197,14 @@ func _check_mortar_retreat(u: Unit) -> void:
 
 func _alive_players() -> Array:
 	var list: Array = []
-	for n in get_tree().get_nodes_in_group("units"):
-		var u := n as Unit
-		if u != null and not u.dead and u.team == Unit.Team.PLAYER:
+	for u in _units():
+		if u != null and not u.dead and int(u.team) == target_team:
 			list.append(u)
 	return list
+
+
+## 固定顺序的单位遍历源（多人下按 net_id 升序，各端一致）。
+func _units() -> Array:
+	if ctx != null:
+		return ctx.units_sorted()
+	return get_tree().get_nodes_in_group("units")

@@ -5,31 +5,64 @@ albedo_color = Color(0.6745098, 0.5568628, 0.2509804, 1)
 roughness = 0.86
 
 [sub_resource type="CylinderMesh" id="CylinderMesh_i3uka"]
-top_radius = 0.25
-bottom_radius = 0.25
-height = 2.1
+top_radius = 0.18
+bottom_radius = 0.18
+height = 1.736
 radial_segments = 12
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_m86o3"]
+[sub_resource type="CylinderMesh" id="CylinderMesh_q8ins"]
+top_radius = 0.2124
+bottom_radius = 0.2124
+height = 0.14
+radial_segments = 10
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_bp5kw"]
 albedo_color = Color(0.25882354, 0.29803923, 0.3019608, 1)
 metallic = 0.55
 roughness = 0.86
 
-[sub_resource type="CylinderMesh" id="CylinderMesh_q8ins"]
-top_radius = 0.0
+[sub_resource type="CylinderMesh" id="CylinderMesh_clids"]
+top_radius = 0.072
+bottom_radius = 0.072
+height = 0.06
+radial_segments = 8
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_hfq6f"]
+top_radius = 0.25
 bottom_radius = 0.25
-height = 0.952
+height = 0.56000006
 radial_segments = 12
 
-[node name="Ammo_sniper" type="Node3D" unique_id=533743327]
+[sub_resource type="CylinderMesh" id="CylinderMesh_y3icp"]
+top_radius = 0.0
+bottom_radius = 0.25
+height = 0.448
+radial_segments = 10
+
+[node name="Ammo_sniper" type="Node3D" unique_id=1895255499]
 metadata/ammo_kind = "sniper"
 
-[node name="Body" type="MeshInstance3D" parent="." unique_id=2112308312]
-transform = Transform3D(0, 1, 0, -1, 0, 0, 0, 0, 1, -0.35, 0, 0)
+[node name="Case" type="MeshInstance3D" parent="." unique_id=1827858174]
+transform = Transform3D(0, 1, 0, -1, 0, 0, 0, 0, 1, -0.532, 0, 0)
 material_override = SubResource("StandardMaterial3D_dj7w3")
 mesh = SubResource("CylinderMesh_i3uka")
 
-[node name="PointedNose" type="MeshInstance3D" parent="." unique_id=423486875]
-transform = Transform3D(-4.371139e-08, 1, 0, -1, -4.371139e-08, 0, 0, 0, 1, 1.176, 0, 0)
-material_override = SubResource("StandardMaterial3D_m86o3")
+[node name="Rim" type="MeshInstance3D" parent="." unique_id=1378883744]
+transform = Transform3D(-4.371139e-08, -1, 0, 1, -4.371139e-08, 0, 0, 0, 1, -1.34, 0, 0)
+material_override = SubResource("StandardMaterial3D_dj7w3")
 mesh = SubResource("CylinderMesh_q8ins")
+
+[node name="Primer" type="MeshInstance3D" parent="." unique_id=929811565]
+transform = Transform3D(-4.371139e-08, -1, 0, 1, -4.371139e-08, 0, 0, 0, 1, -1.42, 0, 0)
+material_override = SubResource("StandardMaterial3D_bp5kw")
+mesh = SubResource("CylinderMesh_clids")
+
+[node name="Bullet" type="MeshInstance3D" parent="." unique_id=1151696788]
+transform = Transform3D(0, 1, 0, -1, 0, 0, 0, 0, 1, 0.616, 0, 0)
+material_override = SubResource("StandardMaterial3D_bp5kw")
+mesh = SubResource("CylinderMesh_hfq6f")
+
+[node name="Tip" type="MeshInstance3D" parent="." unique_id=109312019]
+transform = Transform3D(-4.371139e-08, 1, 0, -1, -4.371139e-08, 0, 0, 0, 1, 1.12, 0, 0)
+material_override = SubResource("StandardMaterial3D_bp5kw")
+mesh = SubResource("CylinderMesh_y3icp")

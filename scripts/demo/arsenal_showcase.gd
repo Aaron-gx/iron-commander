@@ -58,7 +58,7 @@ func _ready() -> void:
  _button(row,"武器开火演示",fire_preview)
  _button(row,"全部模型总览",overview)
  _button(row,"弹药 / 装备",toggle_ammunition)
- _button(row,"返回战场",func(): get_tree().change_scene_to_file("res://scenes/demo/grand_battlefield_3d.tscn"))
+ _button(row,"返回战场",_back_to_battlefield)
  var help:=Label.new()
  help.text="滚轮缩放 · 左右方向键旋转 · 上方菜单逐项验收 · 原生三维模型（已导出通用三维格式）"
  help.add_theme_font_size_override("font_size",17)
@@ -147,6 +147,14 @@ func _unhandled_input(event: InputEvent) -> void:
   if event.button_index==MOUSE_BUTTON_WHEEL_UP: distance=maxf(25,distance-8)
   if event.button_index==MOUSE_BUTTON_WHEEL_DOWN: distance=minf(500,distance+8)
  if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+  _back_to_battlefield()
+
+# 回战场同样要走分帧构建：直接 change_scene_to_file 会在这里再来一次十几秒的冻结。
+func _back_to_battlefield() -> void:
+ var loading:=get_node_or_null("/root/Loading")
+ if loading!=null:
+  await loading.goto_scene("res://scenes/demo/grand_battlefield_3d.tscn")
+ else:
   get_tree().change_scene_to_file("res://scenes/demo/grand_battlefield_3d.tscn")
 
 

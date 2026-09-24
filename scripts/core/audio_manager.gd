@@ -11,8 +11,12 @@ var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _last_play_time: Dictionary = {}
 
+## 表现层私有随机源（音高抖动不参与锁步一致性）
+var _vrng := RandomNumberGenerator.new()
+
 
 func _ready() -> void:
+	_vrng.randomize()
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_load_all()
 	for i in 16:
@@ -86,7 +90,7 @@ func play(sound_name: String, volume_db := 0.0, pitch := 1.0, min_interval := 0.
 		if not p.playing:
 			p.stream = _streams[sound_name]
 			p.volume_db = volume_db
-			p.pitch_scale = randf_range(pitch * 0.92, pitch * 1.08)
+			p.pitch_scale = _vrng.randf_range(pitch * 0.92, pitch * 1.08)
 			p.play()
 			return
 	var fallback: AudioStreamPlayer = _players[0]

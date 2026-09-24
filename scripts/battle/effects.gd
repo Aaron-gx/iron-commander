@@ -9,6 +9,26 @@ signal shake_requested(strength: float)
 
 var _shell_scene_hint := 0
 
+## 表现层私有随机源：与仿真随机流隔离，避免污染锁步确定性序列。
+var _vrng: RandomNumberGenerator = null
+
+## 多人模式：炮弹弹道（决定落点与溅射结算时刻）必须由固定 tick 驱动，
+## 否则同一发炮弹在各端落地的 tick 不同 → 漂移。
+var sim_driven := false
+
+
+func sim_step(dt: float) -> void:
+	for c in get_children():
+		if c is Shell and is_instance_valid(c):
+			c.sim_step(dt)
+
+
+func _visual_rng() -> RandomNumberGenerator:
+	if _vrng == null:
+		_vrng = RandomNumberGenerator.new()
+		_vrng.randomize()
+	return _vrng
+
 
 func tracer(from: Vector2, to: Vector2, team: int) -> void:
 	var line := Line2D.new()
@@ -25,6 +45,7 @@ func tracer(from: Vector2, to: Vector2, team: int) -> void:
 func mortar_shell(from: Vector2, to: Vector2, weapon, shooter, splash_cb: Callable) -> void:
 	var shell := Shell.new()
 	shell.setup(from, to, weapon, shooter, splash_cb)
+	shell.sim_driven = sim_driven
 	shell.done.connect(_on_shell_done)
 	add_child(shell)
 
@@ -41,9 +62,10 @@ func explosion(pos: Vector2, radius: float) -> void:
 	var blast := Blast.new()
 	blast.setup(pos, radius)
 	add_child(blast)
+	var vr := _visual_rng()
 	for i in 5:
 		var puff := SmokePuff.new()
-		puff.setup(pos + Vector2(randf_range(-14, 14), randf_range(-14, 14)), randf_range(6, 13))
+		puff.setup(pos + Vector2(vr.randf_range(-14, 14), vr.randf_range(-14, 14)), vr.randf_range(6, 13))
 		add_child(puff)
 
 
@@ -74,7 +96,7 @@ func damage_number(pos: Vector2, amount: int, friendly: bool) -> void:
 	l.add_theme_font_size_override("font_size", 13)
 	l.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4) if friendly else Color(1.0, 0.92, 0.5))
 	l.z_index = 120
-	l.position = pos + Vector2(randf_range(-10, 10), -30)
+	l.position = pos + Vector2(_visual_rng().randf_range(-10, 10), -30)
 	add_child(l)
 	var tween := create_tween()
 	tween.set_parallel(true)
@@ -130,6 +152,7 @@ class Shell extends Node2D:
 	var t := 0.0
 	var flight := 1.0
 	var peak := 90.0
+	var sim_driven := false
 
 	func setup(p_from: Vector2, p_to: Vector2, p_weapon, p_shooter, p_cb: Callable) -> void:
 		from = p_from
@@ -142,6 +165,12 @@ class Shell extends Node2D:
 		z_index = 110
 
 	func _process(delta: float) -> void:
+		if sim_driven:
+			return
+		sim_step(delta)
+
+	## 确定性弹道推进：多人下由 Effects.sim_step 以固定 tick 调用。
+	func sim_step(delta: float) -> void:
 		t += delta / flight
 		if t >= 1.0:
 			t = 1.0

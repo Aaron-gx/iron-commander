@@ -10,6 +10,15 @@ var impacts := 0
 var serial := 0
 static var smoke_texture: ImageTexture
 static var puff_mesh: QuadMesh
+## 粒子节点对象池：重用 MeshInstance3D，避免反复 new/add_child/queue_free 造成的场景树抖动。
+var _pool: Array[MeshInstance3D] = []
+## 粒子材质缓存：相同颜色+发光标记复用同一份 StandardMaterial3D，减少材质创建与状态切换。
+static var _particle_mats: Dictionary = {}
+## 当前存活粒子数（用于画质档位下的降级控制）。
+var active_particles := 0
+## 粒子的最大可见距离（米）。超过它完全不提交绘制：远处的烟尘在屏幕上只剩几个
+## 像素，却仍要付出透明混合的 fill rate 与 draw call 开销——低配时按可视距离收紧是纯赚。
+const PARTICLE_VIEW := 2600.0
 
 func launch(kind: String,start: Vector3,end: Vector3,damage: float,target: int,building: int,allied: bool,delay:=0.0,source:=-1) -> void:
  kind=Ammo.key_for(kind)
@@ -86,7 +95,7 @@ func step(delta: float) -> void:
   p.node.scale=Vector3.ONE*p.radius*(1+t*p.growth)
   if p.fade: p.material.albedo_color.a=p.alpha*(1-t)
   if p.age>=p.life:
-   p.node.queue_free()
+   _recycle(p.node)
    particles.remove_at(i)
  for i in range(collapses.size()-1,-1,-1):
   var item: Dictionary=collapses[i]
@@ -130,7 +139,7 @@ func collapse(b: Dictionary) -> void:
   _puff(p,Vector3(randf_range(-35,35),randf_range(10,40),randf_range(-35,35)),Color(0.42,0.38,0.31),2.2,1.8,false,Vector3(0,-40,0),0)
 
 func _puff(pos: Vector3,velocity: Vector3,color: Color,radius: float,life: float,emissive:=false,gravity:=Vector3.ZERO,growth:=2.0) -> void:
- if particles.size()>=384: return
+ if active_particles>=384: return
  if smoke_texture==null:
   var image:=Image.create(64,64,false,Image.FORMAT_RGBA8)
   for y in 64:
@@ -143,10 +152,47 @@ func _puff(pos: Vector3,velocity: Vector3,color: Color,radius: float,life: float
   smoke_texture=ImageTexture.create_from_image(image)
   puff_mesh=QuadMesh.new()
   puff_mesh.size=Vector2(2,2)
- var node:=MeshInstance3D.new()
+ var node:=_acquire()
  node.mesh=puff_mesh
  node.position=pos
+ var mat:=_particle_material(color,emissive)
+ node.material_override=mat
+ node.scale=Vector3.ONE*radius
+ active_particles+=1
+ particles.append({"node":node,"velocity":velocity,"gravity":gravity,"radius":radius,"life":life,"age":0.0,"growth":growth,"material":mat,"alpha":color.a,"fade":true})
+
+
+## 从对象池取一个粒子节点；池空则新建。
+## 每次取用都刷新可见距离，这样运行中视距被动态收紧后，粒子会立刻跟着收。
+func _acquire() -> MeshInstance3D:
+ var reach:=PARTICLE_VIEW*PerformanceManager.get_view_distance()
+ if not _pool.is_empty():
+  var node: MeshInstance3D=_pool.pop_back()
+  node.visible=true
+  node.visibility_range_end=reach
+  node.visibility_range_end_margin=maxf(10.0,reach*0.05)
+  node.visibility_range_fade_mode=GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+  return node
+ var node:=MeshInstance3D.new()
  add_child(node)
+ node.visibility_range_end=reach
+ node.visibility_range_end_margin=maxf(10.0,reach*0.05)
+ node.visibility_range_fade_mode=GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+ return node
+
+
+## 粒子死亡后回收进池并隐藏，避免反复建删节点。
+func _recycle(node: MeshInstance3D) -> void:
+ active_particles-=1
+ node.visible=false
+ node.material_override=null
+ _pool.append(node)
+
+
+## 按颜色+发光标记缓存材质，同参数粒子共享同一份，减少状态切换。
+static func _particle_material(color: Color,emissive: bool) -> StandardMaterial3D:
+ var key:=str(color)+str(emissive)
+ if _particle_mats.has(key): return _particle_mats[key]
  var mat:=StandardMaterial3D.new()
  mat.albedo_color=color
  mat.albedo_texture=smoke_texture
@@ -163,7 +209,5 @@ func _puff(pos: Vector3,velocity: Vector3,color: Color,radius: float,life: float
   mat.emission_energy_multiplier=2.5
   mat.blend_mode=BaseMaterial3D.BLEND_MODE_ADD
   mat.render_priority=1
- node.material_override=mat
- node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
- node.scale=Vector3.ONE*radius
- particles.append({"node":node,"velocity":velocity,"gravity":gravity,"radius":radius,"life":life,"age":0.0,"growth":growth,"material":mat,"alpha":color.a,"fade":true})
+ _particle_mats[key]=mat
+ return mat

@@ -16,7 +16,7 @@ dest_files=["res://.godot/imported/asphalt_02_nor_gl.jpg-696523fea707ef0b6f5304b
 [params]
 
 compress/mode=0
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

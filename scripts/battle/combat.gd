@@ -5,6 +5,10 @@ extends RefCounted
 const EXP_LEVELS := [0, 100, 300, 600, 1000]
 const LEVEL_NAMES := ["新兵", "老兵", "精锐", "王牌", "传奇"]
 
+## 验收用追踪（默认关闭）：记录每次开火的「攻击者净ID|命中与否」，用于锁步差异定位。
+static var trace_enabled := false
+static var trace: Array = []
+
 
 static func level_name(level: int) -> String:
 	return LEVEL_NAMES[clampi(level, 0, LEVEL_NAMES.size() - 1)]
@@ -74,19 +78,26 @@ static func calc_damage(attacker: Unit, defender: Unit, weapon: WeaponDef, dist_
 		dmg *= 1.0 + attacker.first_shot_bonus
 	if attacker.hold and attacker.defend_dmg_mult != 1.0:
 		dmg *= attacker.defend_dmg_mult
-	dmg *= randf_range(0.8, 1.2)
+	dmg *= attacker.rng.randf_range(0.8, 1.2)
+	if trace_enabled:
+		trace.append("D%d=%.4f" % [int(attacker.net_id), dmg])
 	return maxi(1, int(dmg))
 
 
 static func fire_direct(attacker: Unit, defender: Unit, weapon: WeaponDef, fx: Effects, map: BattleMap) -> void:
 	var dist_tiles := attacker.position.distance_to(defender.position) / BattleMap.TILE
-	var hit := randf() <= hit_chance(attacker, defender, weapon, map)
+	if trace_enabled:
+		trace.append("H%d p%d" % [int(attacker.net_id), int(attacker.rng.get_state())])
+	var hit := attacker.rng.randf() <= hit_chance(attacker, defender, weapon, map)
+	if trace_enabled:
+		trace.append("%d|%s" % [int(attacker.net_id), str(hit)])
+
 	var muzzle := attacker.get_muzzle_position()
 	var end: Vector2
 	if hit:
-		end = defender.position + Vector2(randf_range(-6, 6), randf_range(-6, 6))
+		end = defender.position + Vector2(attacker.rng.randf_range(-6, 6), attacker.rng.randf_range(-6, 6))
 	else:
-		var perp := Vector2(-1, 0).rotated(randf() * TAU) * randf_range(14, 40)
+		var perp := Vector2(-1, 0).rotated(attacker.rng.randf() * TAU) * attacker.rng.randf_range(14, 40)
 		end = defender.position + perp
 	fx.tracer(muzzle, end, attacker.team)
 	if hit:
@@ -104,7 +115,9 @@ static func fire_direct(attacker: Unit, defender: Unit, weapon: WeaponDef, fx: E
 static func fire_indirect(attacker: Unit, defender: Unit, weapon: WeaponDef, fx: Effects) -> void:
 	var scatter: float = (1.0 - weapon.accuracy) * 2.0 * BattleMap.TILE
 	scatter /= clampf(WeatherSys.acc_mult(attacker.weather), 0.3, 1.0)
-	var offset := Vector2.from_angle(randf() * TAU) * randf() * scatter
+	var offset := Vector2.from_angle(attacker.rng.randf() * TAU) * attacker.rng.randf() * scatter
+	if trace_enabled:
+		trace.append("%d|I" % int(attacker.net_id))
 	var impact: Vector2 = defender.position + offset
 	var dist := attacker.position.distance_to(impact)
 	var flight := 0.9 + dist / 700.0

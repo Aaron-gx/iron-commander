@@ -218,6 +218,8 @@ func _ready() -> void:
 	b.log_event("班长接替：2号士兵接任，继续保持原定阵位")
 	b.log_event("北部侦察：敌方司令部位于东侧纵深，需穿过防御区")
 	b.log_event("交战汇总：我军阵亡 1，目视确认敌军损失 2")
+	# 战报改成抽屉式（默认关闭），要测"点它不下达战场命令"就得先把它打开。
+	b.hud._set_reports_expanded(true)
 	b.hud.refresh()
 	check(b.hud.report_text.text.contains("交战汇总") and b.hud.report_panel.mouse_filter==Control.MOUSE_FILTER_STOP,"right report panel displays events and intercepts battlefield clicks")
 	await get_tree().process_frame

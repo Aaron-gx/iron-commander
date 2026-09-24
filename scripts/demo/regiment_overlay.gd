@@ -44,8 +44,21 @@ var route_cancel: Button
 var resource_status: Label
 var scope_label: Label
 var _scope_text := ""
+var roster_button: Button
+# 常显的两行：谁在指挥哪支部队、三个战区的 AI 现在在哪个阶段。
+var authority: Label
+var phase_strip: Label
+var command_button: Button
+var report_button: Button
+var more_button: Button
+var more_panel: PanelContainer
+# 指挥面板底部的"偶尔查一次"区域（战区选择、征调、资源）。
+var posture_extras: VBoxContainer
+var sector_bar_holder: HBoxContainer
 var report_panel: PanelContainer
 var report_text: RichTextLabel
+var report_title: Label
+var report_expanded:=false
 var report_revision:=-1
 var minimap_batch=preload("res://scripts/demo/marker_batch.gd").new()
 
@@ -67,13 +80,15 @@ func _ready() -> void:
 		style.set_content_margin_all(6)
 		theme_res.set_stylebox(state,"Button",style)
 	theme=theme_res
+	# ── 顶栏：一行，只放全局读数与四个入口 ──────────────────────────
+	# 旧版这里和底栏一起堆了三十来个控件，"全覆盖"式的排版把战场压得只剩中间一条。
 	var top:=_panel()
 	top.name="CompactTop"
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_bottom=44
+	top.offset_bottom=34
 	add_child(top)
 	var row:=HBoxContainer.new()
-	row.add_theme_constant_override("separation",18)
+	row.add_theme_constant_override("separation",16)
 	top.add_child(row)
 	status=_label("",17)
 	status.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -81,19 +96,36 @@ func _ready() -> void:
 	status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	row.add_child(status)
 	objective=_label("",16)
-	objective.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	objective.custom_minimum_size.x=330
 	objective.autowrap_mode=TextServer.AUTOWRAP_OFF
 	objective.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	row.add_child(objective)
 	credits=_label("",16)
-	credits.custom_minimum_size.x=215
+	credits.custom_minimum_size.x=120
 	row.add_child(credits)
+	command_button=_button(row,"指挥","打开 / 关闭指挥面板：三个战区的条令、阶段、兵力与指挥权",func(): _toggle_command())
+	report_button=_button(row,"战报","打开 / 关闭战报",func(): _set_reports_expanded(not report_expanded))
 	_button(row,"态势平板", "我军 / 敌军人数、伤亡、任务、武器与系统状态",toggle_tablet)
 	pause_button=_button(row,"暂停","暂停或恢复（P）",func():battle.paused=not battle.paused)
+
+	# ── 左上一行指挥权 + 一行战区阶段 ──────────────────────────────
+	# "谁在指挥哪支部队"和"AI 现在在干什么"必须是常显信息：玩家以前只能靠猜。
+	authority=_label("",16)
+	authority.position=Vector2(10,40)
+	authority.size=Vector2(566,24)
+	authority.autowrap_mode=TextServer.AUTOWRAP_OFF
+	authority.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	add_child(authority)
+	phase_strip=_label("",16)
+	phase_strip.position=Vector2(586,40)
+	phase_strip.size=Vector2(690,24)
+	phase_strip.autowrap_mode=TextServer.AUTOWRAP_OFF
+	phase_strip.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	add_child(phase_strip)
 	var bottom:=_panel()
 	bottom.name="CompactBottom"
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top=-105
+	bottom.offset_top=-84
 	add_child(bottom)
 	var box:=VBoxContainer.new()
 	bottom.add_child(box)
@@ -112,15 +144,15 @@ func _ready() -> void:
 	var commands:=HFlowContainer.new()
 	commands.add_theme_constant_override("h_separation",5)
 	box.add_child(commands)
-	_button(commands,"本战区全军","Ctrl+A 只选择当前战区的我军（含车辆）；三军全选见右侧按钮",func():battle.select_company(-1))
-	_button(commands,"三军全选","Shift+Ctrl+A 选择包括车辆在内的所有我军；整战区圈选不会中断 AI 代理",func():battle.select_all_sectors())
+	# 底栏只留高频命令。低频的（路线规划、编组、装备库、说明、重开、音量、支援菜单、
+	# 战术范围）全部进"更多命令"面板，需要时才占屏幕。
+	_button(commands,"本战区全军","Ctrl+A 只选择当前战区的我军（含车辆）",func():battle.select_company(-1))
+	_button(commands,"三军全选","Shift+Ctrl+A 选择包括车辆在内的所有我军",func():battle.select_all_sectors())
 	for i in 5:
 		var index: int=i
 		_company_buttons.append(_button(commands,"中部%d连"%(i+1),"只选择当前战区的连队；Shift追加选择",func():battle.select_company(index,_additive())))
 	_button(commands,"同班","扩选为同班",func():battle.select_organization("squad"))
 	_button(commands,"同排","扩选为同排",func():battle.select_organization("platoon"))
-	possess_button=_button(commands,"接管 / F","单选友军后接管。WASD移动；鼠标瞄准；左键操作武器或支援；右键瞄具；Esc/Tab返回。车辆A/D转向。",func():
-		if battle.selected.size()==1: battle.possession.enter(battle.selected[0]))
 	var formation:=OptionButton.new()
 	for text in ["横队","纵队","楔形"]: formation.add_item(text)
 	formation.item_selected.connect(func(index: int):battle.formation=index)
@@ -131,55 +163,25 @@ func _ready() -> void:
 	mode_button.item_selected.connect(func(index: int):battle.set_order_mode("move" if index==0 else "attack"))
 	commands.add_child(mode_button)
 	guard_button=_button(commands,"警戒","原地交战",func():battle.stop_selected())
-	_button(commands,"休整治疗","停止作战并脱离交火，医疗兵救治更快；交战中原地还击时同样会被救治",func():battle.rest_selected())
+	_button(commands,"休整治疗","停止作战并脱离交火，医疗兵救治更快",func():battle.rest_selected())
 	_button(commands,"撤回","返回集结地",func():battle.retreat_selected())
 	_button(commands,"派侦察组","沿本战区主攻方向再向前出 400 米侦察，30 秒内不被周期命令拉回",func():
 		var touched: int=battle.command_ai.recon_forward(battle.selected)
 		battle.notice="已派出 %d 个侦察团"%touched)
-	_button(commands,"移交指挥权","把选中部队交回战区 AI 代理，立刻重新受命",func():battle.command_ai.release(battle.selected))
-	_button(commands,"全部由我指挥","暂停战区 AI 代理，全军归玩家亲手指挥",func():battle.command_ai.take_over_all())
-	_button(commands,"规划路线","连续设置路标：左键加点，右键确认，退格撤销，Esc 取消",func():battle.begin_route_plan())
-	route_undo=_button(commands,"撤销路标","去掉最后一个路标并保留其余规划",func():battle.undo_route_point())
-	route_confirm=_button(commands,"确认路线","执行已规划路线",func():battle.commit_route_plan())
-	route_cancel=_button(commands,"取消路线","放弃本次规划",func():battle.cancel_route_plan())
-	_button(commands,"编组列表","折叠 / 展开左侧分队",func():roster_scroll.get_parent().visible=not roster_scroll.get_parent().visible)
-	_button(commands,"装备 / 弹药","离开战局进入模型库",func():get_tree().change_scene_to_file("res://scenes/demo/arsenal_showcase.tscn"))
-	_button(commands,"说明","作战帮助",_show_briefing)
-	var performance:=CheckButton.new()
-	performance.text="流畅"
-	performance.button_pressed=true
-	performance.toggled.connect(func(enabled: bool):battle.set_performance_mode(enabled))
-	commands.add_child(performance)
-	var music:=CheckButton.new()
-	music.text="音乐"
-	music.button_pressed=true
-	music.toggled.connect(func(enabled: bool):battle.soundscape.set_music(enabled))
-	commands.add_child(music)
-	var effects:=CheckButton.new()
-	effects.text="音效"
-	effects.button_pressed=true
-	effects.toggled.connect(func(enabled: bool):battle.soundscape.set_effects(enabled))
-	commands.add_child(effects)
-	_button(commands,"重开","重新开局",func():get_tree().reload_current_scene())
-	var support:=OptionButton.new()
-	support_menu=support
-	support.add_item("火力 / 航空 / 工事")
-	for key in battle.SUPPORT: support.add_item(battle.SUPPORT[key].name)
-	support.item_selected.connect(func(index: int):
-		if index>0: battle.arm_support(battle.SUPPORT.keys()[index-1])
-		support.select(0))
-	commands.add_child(support)
-	var ranges:=CheckButton.new()
-	ranges.text="战术范围"
-	ranges.button_pressed=true
-	ranges.tooltip_text="单位射程、据点、航空落点与作用范围"
-	ranges.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	ranges.offset_left=-215
-	ranges.offset_top=-330
-	ranges.offset_right=-10
-	ranges.offset_bottom=-290
-	ranges.toggled.connect(func(enabled: bool):range_visible=enabled;queue_redraw())
-	add_child(ranges)
+	possess_button=_button(commands,"接管 / F","单选友军后接管。WASD移动；鼠标瞄准；左键操作武器或支援；右键瞄具；Esc/Tab返回。",func():
+		if battle.selected.size()==1: battle.possession.enter(battle.selected[0]))
+	# 指挥权入口放在最显眼的位置，并且给即时反馈：玩家必须一眼知道命令有没有生效。
+	_button(commands,"全交 AI","所有战区由司令部代理指挥，玩家此前的手动命令立即让位",func():
+		battle.command_ai.release_all()
+		battle.notice="全部部队已交战区 AI 代理")
+	_button(commands,"我全指挥","停用战区 AI 代理，全军归玩家亲手指挥",func():
+		battle.command_ai.take_over_all()
+		battle.notice="全部部队已由玩家接管，战区 AI 暂停")
+	_button(commands,"交还选中","把当前选中的部队交回战区 AI 代理",func():
+		var touched: int=battle.command_ai.release(battle.selected)
+		battle.notice="已交还 %d 个团"%touched)
+	more_button=_button(commands,"更多命令 ▾","路线规划、编组、装备库、说明与显示选项",func(): _toggle_more())
+	_build_more()
 	_build_roster()
 	_build_tablet()
 	result=_label("",23)
@@ -188,15 +190,19 @@ func _ready() -> void:
 	result.offset_left=-400
 	result.offset_right=400
 	result.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	result.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	add_child(result)
 	mission=_label("",16)
-	mission.position=Vector2(250,55)
-	mission.size=Vector2(650,80)
+	mission.position=Vector2(10,64)
+	mission.size=Vector2(690,46)
 	add_child(mission)
 	_build_map_image()
+	_build_posture()
+	# 战区选择、基地征调、资源与作用域都收进指挥面板：它们是"偶尔查一次"的东西。
 	var sector_bar:=HBoxContainer.new()
-	sector_bar.position=Vector2(250,142)
-	add_child(sector_bar)
+	sector_bar.add_theme_constant_override("separation",4)
+	posture_extras.add_child(sector_bar)
+	sector_bar_holder=sector_bar
 	for sector in 3:
 		var index: int=sector
 		_button(sector_bar,["中部部队","北部部队","南部部队"][sector],"选择并定位该战区部队",func():
@@ -225,14 +231,11 @@ func _ready() -> void:
 	scope_label=Label.new()
 	scope_label.add_theme_font_size_override("font_size",16)
 	scope_label.add_theme_color_override("font_color",Color("b9c6d3"))
-	scope_label.add_theme_constant_override("margin_left",18)
+	scope_label.add_theme_constant_override("margin_left",14)
 	sector_bar.add_child(scope_label)
 	resource_status=_label("",16)
-	resource_status.position=Vector2(250,184)
-	resource_status.size=Vector2(750,30)
 	resource_status.autowrap_mode=TextServer.AUTOWRAP_OFF
-	add_child(resource_status)
-	_build_posture()
+	posture_extras.add_child(resource_status)
 	_build_reports()
 
 
@@ -240,6 +243,7 @@ const DOCTRINE_KEYS := ["defend", "alert", "attack"]
 
 var posture_panel: PanelContainer
 var posture_body: VBoxContainer
+var posture_caption: Label
 var posture_rows: Array[Dictionary] = []
 var posture_cost: Label
 var posture_toggle: Button
@@ -247,26 +251,112 @@ var posture_toggle: Button
 
 # 司令部面板：三个战区各自在干什么、用什么条令、还有多少部队在玩家手里。
 # 数据只从 command_ai 的 3 军 63 团里取，一次都不遍历 squads。
+# 更多命令抽屉：低频操作集中在这里，默认不占屏幕。
+func _build_more() -> void:
+	more_panel=_panel()
+	more_panel.name="MoreCommands"
+	more_panel.visible=false
+	more_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	more_panel.offset_left=10
+	more_panel.offset_top=-268
+	more_panel.offset_bottom=-90
+	more_panel.custom_minimum_size=Vector2(292,0)
+	more_panel.mouse_filter=Control.MOUSE_FILTER_STOP
+	add_child(more_panel)
+	var column:=VBoxContainer.new()
+	column.add_theme_constant_override("separation",3)
+	more_panel.add_child(column)
+	var head:=HBoxContainer.new()
+	column.add_child(head)
+	var title:=_label("更多命令",15)
+	title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	_button(head,"关闭","收起这个面板",func(): _toggle_more())
+	var route_row:=HBoxContainer.new()
+	route_row.add_theme_constant_override("separation",3)
+	column.add_child(route_row)
+	_button(route_row,"规划路线","连续设置路标：左键加点，右键确认，退格撤销，Esc 取消",func():battle.begin_route_plan())
+	route_undo=_button(route_row,"撤销路标","去掉最后一个路标并保留其余规划",func():battle.undo_route_point())
+	route_confirm=_button(route_row,"确认路线","执行已规划路线",func():battle.commit_route_plan())
+	route_cancel=_button(route_row,"取消路线","放弃本次规划",func():battle.cancel_route_plan())
+	var tool_row:=HBoxContainer.new()
+	tool_row.add_theme_constant_override("separation",3)
+	column.add_child(tool_row)
+	roster_button=_button(tool_row,"编组列表","展开 / 收起分队面板",func(): _toggle_roster())
+	_button(tool_row,"装备 / 弹药","离开战局进入模型库",func():get_tree().change_scene_to_file("res://scenes/demo/arsenal_showcase.tscn"))
+	_button(tool_row,"说明","作战帮助",_show_briefing)
+	_button(tool_row,"重开","重新开局",func():get_tree().reload_current_scene())
+	var support:=OptionButton.new()
+	support_menu=support
+	support.add_item("火力 / 航空 / 工事")
+	for key in battle.SUPPORT: support.add_item(battle.SUPPORT[key].name)
+	support.item_selected.connect(func(index: int):
+		if index>0: battle.arm_support(battle.SUPPORT.keys()[index-1])
+		support.select(0))
+	column.add_child(support)
+	var opts:=HBoxContainer.new()
+	opts.add_theme_constant_override("separation",6)
+	column.add_child(opts)
+	var performance:=CheckButton.new()
+	performance.text="流畅"
+	# 默认值必须与 PerformanceManager 实际落地的档位一致：写死 true 而实际跑的是
+	# 高画质档，会让这个勾选框显示的和真实状态相反，玩家一碰就把画面切到低配。
+	performance.button_pressed=PerformanceManager.get_quality()==PerformanceManager.Quality.LOW
+	if performance.button_pressed: battle.set_performance_mode(true)
+	performance.toggled.connect(func(enabled: bool):battle.set_performance_mode(enabled))
+	opts.add_child(performance)
+	var ranges:=CheckButton.new()
+	ranges.text="战术范围"
+	ranges.button_pressed=true
+	ranges.tooltip_text="单位射程、据点、航空落点与作用范围"
+	ranges.toggled.connect(func(enabled: bool):range_visible=enabled;queue_redraw())
+	opts.add_child(ranges)
+	var music:=CheckButton.new()
+	music.text="音乐"
+	music.button_pressed=true
+	music.toggled.connect(func(enabled: bool):battle.soundscape.set_music(enabled))
+	opts.add_child(music)
+	var effects:=CheckButton.new()
+	effects.text="音效"
+	effects.button_pressed=true
+	effects.toggled.connect(func(enabled: bool):battle.soundscape.set_effects(enabled))
+	opts.add_child(effects)
+
+
+func _toggle_more() -> void:
+	if more_panel==null: return
+	more_panel.visible=not more_panel.visible
+	if more_button!=null: more_button.text="更多命令 ▴" if more_panel.visible else "更多命令 ▾"
+
+
+# 指挥面板：默认关闭，由顶栏"指挥"按钮或底栏入口打开。
+# 这里集中"需要时才查"的东西：三个战区的条令/阶段/兵力/指挥权、战区选择、基地征调、资源。
+func _toggle_command() -> void:
+	var shown:=not posture_panel.visible
+	posture_panel.visible=shown
+	posture_body.visible=shown
+	if command_button!=null: command_button.text="关闭指挥" if shown else "指挥"
+	_refresh_posture()
+
+
 func _build_posture() -> void:
 	posture_panel=_panel()
-	posture_panel.name="SectorPosture"
-	posture_panel.position=Vector2(246,216)
-	posture_panel.custom_minimum_size=Vector2(700,0)
-	posture_panel.size=Vector2(700,206)
+	posture_panel.name="CommandPanel"
+	posture_panel.position=Vector2(10,116)
+	posture_panel.custom_minimum_size=Vector2(650,0)
 	posture_panel.mouse_filter=Control.MOUSE_FILTER_STOP
 	add_child(posture_panel)
 	var column:=VBoxContainer.new()
-	column.add_theme_constant_override("separation",1)
+	column.add_theme_constant_override("separation",3)
 	posture_panel.add_child(column)
 	var head:=HBoxContainer.new()
 	column.add_child(head)
-	posture_toggle=_button(head,"战区态势","展开/收起司令部面板；不在场的战区由 AI 代理指挥",func(): _toggle_posture())
-	# 单行标题不许换行：一旦按词自动折行，标签会被挤成一列竖排文字，把整个面板顶高几百像素。
-	var caption:=_label(" · 不在场的战区由司令部代理指挥",15)
-	caption.autowrap_mode=TextServer.AUTOWRAP_OFF
-	caption.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	caption.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-	head.add_child(caption)
+	var title:=_label("指挥面板 · 战区 / 条令 / 阶段 / 指挥权",16)
+	title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	title.autowrap_mode=TextServer.AUTOWRAP_OFF
+	title.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	head.add_child(title)
+	_button(head,"关闭","收起指挥面板",func(): _toggle_command())
 	posture_body=VBoxContainer.new()
 	posture_body.add_theme_constant_override("separation",1)
 	column.add_child(posture_body)
@@ -311,12 +401,63 @@ func _build_posture() -> void:
 	posture_cost.autowrap_mode=TextServer.AUTOWRAP_OFF
 	posture_cost.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	posture_body.add_child(posture_cost)
+	posture_extras=VBoxContainer.new()
+	posture_extras.add_theme_constant_override("separation",3)
+	column.add_child(posture_extras)
 	move_child(posture_panel,tablet_shade.get_index())
+	# 默认关闭：这是"需要时打开"的面板，不是常驻底衬。
+	posture_panel.visible=false
 
 
 func _toggle_posture() -> void:
-	posture_body.visible=not posture_body.visible
-	posture_toggle.text="战区态势" if posture_body.visible else "战区态势（已收起）"
+	_toggle_command()
+
+
+# 全军指挥权摘要。玩家点了"全部由我指挥"或"移交指挥权"之后，界面上必须有回执 ——
+# 以前这两条命令不给任何确认，玩家只能靠猜权限到底落在谁手里。
+func _update_authority() -> void:
+	if authority==null: return
+	var ai=battle.command_ai
+	var ai_units:=0
+	var player_units:=0
+	for key in ai.regiments:
+		var r: Dictionary=ai.regiments[key]
+		var size: int=(r.members as Array).size()
+		if ai.is_player_pinned(r): player_units+=size
+		else: ai_units+=size
+	if ai_units<=0:
+		authority.text="指挥权　玩家亲手指挥全部 %d 人（战区 AI 已暂停）"%player_units
+	elif player_units<=0:
+		authority.text="指挥权　司令部 AI 代理全部 %d 人"%ai_units
+	else:
+		authority.text="指挥权　司令部 AI %d 人　·　玩家 %d 人"%[ai_units,player_units]
+
+
+# 选中部队归谁：直接写在底栏选中行里，带接管倒计时。
+func _selection_authority() -> String:
+	if battle.selected.is_empty(): return ""
+	var mine:=0
+	var until:=0.0
+	for id in battle.selected:
+		var u: Dictionary=battle.squads[id]
+		if u.get("possessed",false):
+			mine+=1
+			continue
+		var left: float=float(u.get("player_until",0.0))-float(battle.elapsed)
+		if left>0.0:
+			mine+=1
+			if left>until: until=left
+	if mine==0: return "  |  指挥权：司令部 AI"
+	if mine<battle.selected.size(): return "  |  指挥权：混合（玩家 %d / 司令部 %d）"%[mine,battle.selected.size()-mine]
+	if until>0.0: return "  |  指挥权：玩家（%d 人，%.0f 秒后交还）"%[mine,until]
+	return "  |  指挥权：玩家（%d 人，已停止 AI 代理）"%mine
+
+
+func _toggle_roster() -> void:
+	var panel: Node=roster_scroll.get_parent()
+	panel.visible=not panel.visible
+	if roster_button!=null:
+		roster_button.text="编组列表" if panel.visible else "编组列表（已收起）"
 
 
 func _jump_to_sector(sector: int) -> void:
@@ -335,8 +476,15 @@ func _jump_to_sector(sector: int) -> void:
 
 func _refresh_posture() -> void:
 	if posture_rows.is_empty(): return
-	if not posture_body.visible: return
 	var ai=battle.command_ai
+	# 顶栏那一行永远显示三个战区在哪个阶段：面板关着也不等于看不见 AI 在动。
+	var parts: Array[String]=[]
+	for sector in 3:
+		var s0: Dictionary=ai.sector_summary(sector)
+		parts.append("%s %s%s"%[battle.SECTOR_NAMES[sector], str(s0.phase),
+			"" if bool(s0.intel) else "·敌情不明"])
+	if phase_strip!=null: phase_strip.text="战区： "+"　".join(parts)
+	if not posture_body.visible: return
 	for sector in 3:
 		var row: Dictionary=posture_rows[sector]
 		var summary: Dictionary=ai.sector_summary(sector)
@@ -344,11 +492,12 @@ func _refresh_posture() -> void:
 		var pick: Button=row.pick
 		var order_label: Label=row.order
 		var doctrine: OptionButton=row.doctrine
-		info.text="兵力 %.0fk · 敌我 %.2f · %d 团 · 预备%s"%[
+		info.text="兵力 %.0fk · 敌我 %.2f · %d 团 · %s · 集结%.0f%%"%[
 			float(summary.strength)/1000.0, float(summary.ratio), int(summary.regiments),
-			"已投入" if bool(summary.reserve) else "未投入"]
+			"预备已投入" if bool(summary.reserve) else "预备未投入", float(summary.assembled)*100.0]
 		var held: String="AI 代理" if int(summary.pinned)==0 else "玩家指挥中 %ds"%int(summary.seconds)
-		order_label.text="%s · %s · %s"%[summary.posture,held,"；".join(summary.orders) if summary.orders.size()>0 else "等待命令"]
+		order_label.text="%s · %s · %s · %s"%[str(summary.phase),summary.posture,held,
+			"；".join(summary.orders) if summary.orders.size()>0 else "等待命令"]
 		pick.text="%s集团军%s"%[battle.SECTOR_NAMES[sector],"·玩家指定" if bool(summary.locked) else ""]
 		var wanted: int=DOCTRINE_KEYS.find(str(ai.army(sector).doctrine))
 		if wanted>=0 and doctrine.selected!=wanted: doctrine.select(wanted)
@@ -375,13 +524,12 @@ func _build_reports() -> void:
 	report_panel.add_child(column)
 	var heading:=HBoxContainer.new()
 	column.add_child(heading)
-	var title:=_label("战报 · 最新在上",16)
-	title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	heading.add_child(title)
-	_button(heading,"收起 / 展开","显示或收起右侧战报",func():
-		report_text.visible=not report_text.visible
-		report_panel.anchor_bottom=1 if report_text.visible else 0
-		report_panel.offset_bottom=-340 if report_text.visible else 262)
+	report_title=_label("战报 · 最新在上",16)
+	report_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	report_title.autowrap_mode=TextServer.AUTOWRAP_OFF
+	report_title.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	heading.add_child(report_title)
+	_button(heading,"关闭","收起战报（顶栏“战报”按钮可再打开）",func(): _set_reports_expanded(false))
 	report_text=RichTextLabel.new()
 	report_text.name="ReportEntries"
 	report_text.size_flags_vertical=Control.SIZE_EXPAND_FILL
@@ -390,13 +538,40 @@ func _build_reports() -> void:
 	report_text.mouse_force_pass_scroll_events=false
 	report_text.selection_enabled=true
 	column.add_child(report_text)
+	# 默认收起：右侧这块 318×600 的底板会直接切掉半个战场右半边，而战报是"想起来才看"的
+	# 东西。收起后只剩一行标题，标题会跟着最新一条战报滚动。
+	_set_reports_expanded(false)
 
 
+func _set_reports_expanded(expanded: bool) -> void:
+	report_expanded=expanded
+	# 关掉时整块面板一起消失，不留"半截标题条"：那条浮条既挡视野，又逼玩家去理解
+	# "收起 / 展开"到底收起的是哪一半。开与关只由顶栏一个按钮表达。
+	report_panel.visible=expanded
+	report_text.visible=expanded
+	report_panel.offset_left=-330
+	if expanded:
+		report_panel.anchor_bottom=1
+		report_panel.offset_top=180
+		report_panel.offset_bottom=-96
+		report_title.text="战报 · 最新在上"
+	else:
+		report_panel.anchor_bottom=0
+		report_panel.offset_bottom=262
+	if report_button!=null: report_button.text="关闭战报" if expanded else "战报"
+
+
+# 面板底衬。以前是 0.92 的近不透明黑：每个面板都是一块把战场切掉的黑板，
+# 一屏六七块，玩家基本看不到中间的地形。现在只保留一层薄暗底 + 一道细边，
+# 靠 _label 的文字描边保证可读性。
 func _panel() -> PanelContainer:
 	var panel:=PanelContainer.new()
 	var style:=StyleBoxFlat.new()
-	style.bg_color=Color(0.055,0.08,0.085,0.92)
-	style.set_content_margin_all(7)
+	style.bg_color=Color(0.035,0.055,0.065,0.40)
+	style.border_color=Color(0.60,0.78,0.72,0.26)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	style.set_content_margin_all(6)
 	panel.add_theme_stylebox_override("panel",style)
 	return panel
 
@@ -404,8 +579,11 @@ func _panel() -> PanelContainer:
 func _build_roster() -> void:
 	var panel:=_panel()
 	panel.name="TaskRoster"
-	panel.position=Vector2(10,80)
-	panel.size=Vector2(226,400)
+	panel.position=Vector2(10,62)
+	panel.size=Vector2(212,344)
+	# 默认收起：编组是偶尔才翻的东西，不该长期占着左边一块视野。
+	# 底部命令栏的"编组列表"按钮把它翻出来。
+	panel.visible=false
 	add_child(panel)
 	roster_scroll=ScrollContainer.new()
 	roster_scroll.custom_minimum_size=Vector2(212,380)
@@ -636,6 +814,11 @@ func _label(text: String, font_size: int) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.add_theme_font_size_override("font_size", font_size)
+	# 面板改成半透明之后，文字会压在地形和天空上。加一层暗描边保证任何底色下都读得清，
+	# 这样才敢把面板压薄 —— 否则只能靠把底衬拍成不透明黑，视野就又被挡住了。
+	label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
+	label.add_theme_constant_override("shadow_offset_x", 1)
+	label.add_theme_constant_override("shadow_offset_y", 1)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return label
@@ -673,6 +856,7 @@ func refresh() -> void:
 	if Time.get_ticks_msec()-_last_status_ms>=200:
 		_last_status_ms=Time.get_ticks_msec()
 		_update_tablet()
+		_update_authority()
 		for entry in leader_labels:
 			var group: Dictionary=entry.group
 			entry.label.text="独立执行命令" if not group.autonomy else "队长 #%d · %s"%[group.leader+1,"待命" if not group.active else "协同 %d 人"%int(group.get("coordinating",0))]
@@ -698,6 +882,11 @@ func refresh() -> void:
 				if org.has("leader"): entry.label.text="长#%d\n休%d 治%d"%[org.leader+1,rest,heal]
 				entry.label.tooltip_text=battle.members_status(entry.members)
 			else: entry.label.text=battle.members_status(entry.members)
+	# 用一次 O(selected) 建集合，替代每个分队按钮里反复调 selected.has()：
+	# Array.has 是线性查找，而"全选三战区"时 selected 可达数千，
+	# 原来的写法等于 12 个按钮 × 每班 8 人 × 数千次比较，是 refresh 里最贵的一段。
+	var selected_lookup := {}
+	for id in battle.selected: selected_lookup[id]=true
 	for i in mini(_team_buttons.size(),battle.task_groups.size()):
 		var group: Dictionary=battle.task_groups[i]
 		var alive:=0
@@ -705,7 +894,7 @@ func refresh() -> void:
 			if battle.squads[id].alive: alive+=1
 		var full:=true
 		for id in group.members:
-			if battle.squads[id].alive and not battle.selected.has(id): full=false
+			if battle.squads[id].alive and not selected_lookup.has(id): full=false
 		_team_buttons[i].modulate=Color("8cf4ba") if full and alive>0 else Color.WHITE
 		_team_buttons[i].text="%s  %d/%d"%[group.name,alive,group.members.size()]
 	status.text = "%02d:%02d  |  我军 %d  |  已侦获 %d · 敌总数未知" % [int(battle.elapsed)/60,int(battle.elapsed)%60,battle.allied_initial-battle.losses,battle.visible_contacts.size()]
@@ -726,11 +915,14 @@ func refresh() -> void:
 		hp += u.hp
 		max_hp += u.max_hp
 		suppression += u.suppression
-	selection.text = "%s · 已选 %d    战力 %d%%    压制 %d%%" % [battle.selection_scope(),battle.selected.size(), int(hp / maxf(1, max_hp) * 100), int(suppression / maxi(1, battle.selected.size()) * 100)]
+	# selection_scope() 内部要遍历整个选中集合，这里只调一次、两处复用。
+	# 注意：battle 是无类型引用，不能用 `:=` 让它去推断返回值类型。
+	var scope_name: String = battle.selection_scope()
+	selection.text = "%s · 已选 %d    战力 %d%%    压制 %d%%" % [scope_name,battle.selected.size(), int(hp / maxf(1, max_hp) * 100), int(suppression / maxi(1, battle.selected.size()) * 100)]
 	# "能选到谁"要在动手前就看得见，而不是选完才发现少了一半。文字没变就不重设，省掉每
 	# 200ms 一次的控件重排。
 	var scope:="作用域 %s · 全选只圈本战区，框选跨区按住 Alt"%battle.SECTOR_NAMES[battle.active_sector]
-	if battle.selection_scope()=="跨战区编组": scope="作用域 跨战区编组 · 来自三军全选或 Alt 框选"
+	if scope_name=="跨战区编组": scope="作用域 跨战区编组 · 来自三军全选或 Alt 框选"
 	if scope!=_scope_text:
 		_scope_text=scope
 		scope_label.text=scope
@@ -746,6 +938,7 @@ func refresh() -> void:
 	if battle.selected.size()==1:
 		var unit: Dictionary=battle.squads[battle.selected[0]]
 		selection.text += ("  |  %d连 · 配属装甲" % [unit.company+1]) if unit.kind=="tank" else ("  |  %d连 %d排 %d班 · %s" % [unit.company+1,unit.platoon+1,(unit.org%3)+1,battle.SPECS[unit.kind].name])
+	selection.text += _selection_authority()
 	orders.text = battle.notice+" · "+state_text
 	orders.tooltip_text=orders.text
 	if mission!=null:

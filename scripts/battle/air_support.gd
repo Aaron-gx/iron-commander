@@ -21,6 +21,15 @@ var naval_cooldown := 0.0
 var naval_available := false
 var air_available := true
 
+# ==================== 多人 / 确定性 ====================
+var ctx: SimContext = null
+var rng: SyncRNG = SyncRNG.new()
+var sim_driven := false
+## 呼叫方阵营：决定支援武器的命中过滤与曳光弹颜色（PvP 下红蓝各自呼叫）
+var call_team := Unit.Team.PLAYER
+## 舰炮延迟落弹调度（替代原 SceneTreeTimer，保证跨端一致）
+var _naval_pending: Array = []  # [{t:float, pos:Vector2, radius:float}]
+
 
 func setup(p_map: BattleMap, p_fx: Effects, p_fog: Fog) -> void:
 	map = p_map
@@ -30,10 +39,18 @@ func setup(p_map: BattleMap, p_fx: Effects, p_fog: Fog) -> void:
 
 
 func _process(delta: float) -> void:
+	if sim_driven:
+		return
+	sim_step(delta)
+
+
+func sim_step(delta: float) -> void:
 	recon_cooldown = maxf(0.0, recon_cooldown - delta)
 	strafe_cooldown = maxf(0.0, strafe_cooldown - delta)
 	bomb_cooldown = maxf(0.0, bomb_cooldown - delta)
 	naval_cooldown = maxf(0.0, naval_cooldown - delta)
+
+	_update_naval_pending(delta)
 
 	if active_runs.is_empty():
 		return
@@ -58,6 +75,44 @@ func _process(delta: float) -> void:
 			active_runs.remove_at(i)
 
 	queue_redraw()
+
+
+func _update_naval_pending(delta: float) -> void:
+	if _naval_pending.is_empty():
+		return
+	for i in range(_naval_pending.size() - 1, -1, -1):
+		var s: Dictionary = _naval_pending[i]
+		s["t"] = float(s["t"]) - delta
+		if float(s["t"]) > 0.0:
+			continue
+		_naval_pending.remove_at(i)
+		_detonate_naval(s)
+
+
+func _detonate_naval(s: Dictionary) -> void:
+	if map == null:
+		return
+	var target_pos: Vector2 = s["pos"]
+	var radius: float = s["radius"]
+	var splash_pos := target_pos + Vector2(rng.randf_range(-60, 60), rng.randf_range(-60, 60))
+	fx.explosion(splash_pos, radius)
+	AudioManager.play("explosion", 0.0)
+	var weapon := DataLoader.get_weapon("naval_shell")
+	for u in _units():
+		if u == null or u.dead or int(u.team) == call_team:
+			continue
+		var d: float = (u as Unit).position.distance_to(splash_pos)
+		if d <= radius:
+			var falloff := 1.0 - d / maxf(radius, 1.0)
+			u.add_suppression(80.0 * falloff)
+			u.take_damage(maxi(15, int(weapon.damage_hard * falloff)), null)
+
+
+## 固定顺序的单位遍历源（多人下按 net_id 升序，各端一致）。
+func _units() -> Array:
+	if ctx != null:
+		return ctx.units_sorted()
+	return get_tree().get_nodes_in_group("units")
 
 
 func can_call_recon() -> bool:
@@ -156,26 +211,13 @@ func call_naval(target_pos: Vector2) -> bool:
 	fx.text_popup(target_pos, "舰炮校射中！", Color(0.3, 0.8, 1.0))
 	air_mission_started.emit("战列舰巨炮齐射")
 
-	# 延迟落弹 3 发
+	# 延迟落弹 3 发（确定性调度，不用 SceneTreeTimer）
 	for i in 3:
-		var delay := 1.2 + i * 0.5
-		var timer := get_tree().create_timer(delay)
-		timer.timeout.connect(func():
-			if map == null: return
-			var splash_pos := target_pos + Vector2(randf_range(-60, 60), randf_range(-60, 60))
-			fx.explosion(splash_pos, 4.0 * BattleMap.TILE)
-			AudioManager.play("explosion", 0.0)
-			# 伤敌
-			var weapon := DataLoader.get_weapon("naval_shell")
-			for n in get_tree().get_nodes_in_group("units"):
-				var u := n as Unit
-				if u != null and not u.dead and u.team == Unit.Team.ENEMY:
-					var d := u.position.distance_to(splash_pos)
-					if d <= 4.0 * BattleMap.TILE:
-						var falloff := 1.0 - d / (4.0 * BattleMap.TILE)
-						u.add_suppression(80.0 * falloff)
-						u.take_damage(maxi(15, int(weapon.damage_hard * falloff)), null)
-		)
+		_naval_pending.append({
+			"t": 1.2 + i * 0.5,
+			"pos": target_pos,
+			"radius": 4.0 * BattleMap.TILE,
+		})
 	return true
 
 
@@ -194,16 +236,15 @@ func _update_strafe(run: Dictionary, delta: float) -> void:
 			run["shot_timer"] = 0.06
 			run["fired_shots"] += 1
 			var pos := (run["from"] as Vector2).lerp(run["to"] as Vector2, run["progress"])
-			var ground_hit := pos + Vector2(randf_range(-20, 20), 40 + randf_range(-15, 15))
-			fx.tracer(pos, ground_hit, Unit.Team.PLAYER)
+			var ground_hit := pos + Vector2(rng.randf_range(-20, 20), 40 + rng.randf_range(-15, 15))
+			fx.tracer(pos, ground_hit, call_team)
 			fx.hit_spark(ground_hit)
 			# 伤害扫荡
-			for n in get_tree().get_nodes_in_group("units"):
-				var u := n as Unit
-				if u != null and not u.dead and u.team == Unit.Team.ENEMY:
+			for u in _units():
+				if u != null and not u.dead and int(u.team) != call_team:
 					if u.position.distance_to(ground_hit) <= 2.2 * BattleMap.TILE:
 						u.add_suppression(25.0)
-						u.take_damage(randi_range(6, 14), null)
+						u.take_damage(rng.randi_range(6, 14), null)
 
 
 func _update_bomb(run: Dictionary, delta: float) -> void:
@@ -213,14 +254,13 @@ func _update_bomb(run: Dictionary, delta: float) -> void:
 			run["drop_timer"] = 0.16
 			run["dropped"] += 1
 			var drop_pos := (run["from"] as Vector2).lerp(run["to"] as Vector2, run["progress"])
-			var ground_impact := drop_pos + Vector2(randf_range(-30, 30), 60 + randf_range(-20, 20))
+			var ground_impact := drop_pos + Vector2(rng.randf_range(-30, 30), 60 + rng.randf_range(-20, 20))
 			var weapon := DataLoader.get_weapon("air_bomb")
 			fx.explosion(ground_impact, 3.0 * BattleMap.TILE)
 			AudioManager.play("explosion", -4.0)
-			for n in get_tree().get_nodes_in_group("units"):
-				var u := n as Unit
-				if u != null and not u.dead and u.team == Unit.Team.ENEMY:
-					var d := u.position.distance_to(ground_impact)
+			for u in _units():
+				if u != null and not u.dead and int(u.team) != call_team:
+					var d: float = (u as Unit).position.distance_to(ground_impact)
 					if d <= 3.0 * BattleMap.TILE:
 						var falloff := 1.0 - d / (3.0 * BattleMap.TILE)
 						u.add_suppression(60.0 * falloff)

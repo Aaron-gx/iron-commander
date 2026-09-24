@@ -66,6 +66,19 @@ func _ready() -> void:
 	_build_custom_panel()
 	_build_hq_dialog()
 	_set_selected(0)
+	_prewarm_battlefield()
+
+
+## 在玩家还停留在主菜单的"空闲期"后台预热大战场 **资源**（线程加载，不阻塞主菜单）。
+##
+## 注意：这里只加载、不实例化。旧版在主菜单里 add_child 一个预热实例来"提前编译着色器"，
+## 但该场景 _ready() 是一次 13 秒量级的主线程同步构建（实测 add_child_ready_ms=13718），
+## 结果是刚进主菜单就被冻住十几秒；而这个实例随即被释放，玩家点"开始游戏"时还得从头再算。
+## 现在构建交由 Loading.enter_scene_and_wait() 触发的分帧流程，只做一次。
+func _prewarm_battlefield() -> void:
+	if not get_node_or_null("/root/Loading"):
+		return
+	Loading.prewarm_scene("res://scenes/demo/grand_battlefield_3d.tscn")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -176,6 +189,7 @@ func _menu_entries() -> Array:
 		["mi_skirmish.png", "开始游戏", "河谷攻坚战", _goto_bridgehead_demo],
 		["mi_campaign.png", "战役模式", "从一名基层指挥官，走向更大的战场", _goto_campaign],
 		["mi_skirmish.png", "独立战斗", "自选兵力，快速开战", func(): _custom_panel.show()],
+		["mi_skirmish.png", "多人模式", "合作 / 对抗 / 观战 / 天梯", _goto_multiplayer],
 		["mi_history.png", "历史战役", "重温改变世界的战役", _goto_historical],
 		["mi_random.png", "随机战斗", "每一次都是新的战场", _goto_random],
 		["mi_hazard.png", "沙盒模式", "自由指挥，无限可能", _goto_sandbox],
@@ -884,6 +898,11 @@ func _goto_sandbox() -> void:
 	GameManager.start_sandbox()
 
 
+func _goto_multiplayer() -> void:
+	AudioManager.play("command", -4.0)
+	GameManager.goto_multiplayer()
+
+
 func _goto_skills() -> void:
 	AudioManager.play("command", -4.0)
 	GameManager.goto_skill_tree()
@@ -898,7 +917,13 @@ func _goto_tutorial() -> void:
 
 func _goto_bridgehead_demo() -> void:
 	AudioManager.play("command", -4.0)
-	get_tree().change_scene_to_file("res://scenes/demo/grand_battlefield_3d.tscn")
+	# 加载界面先画出来，再由 Loading 分帧推进场景构建并等待它完成。
+	# 旧版在这里直接 change_scene，13 秒的主线程同步构建会把画面连同进度条一起冻住，
+	# 而进度条又被写死在 6%，看起来就是"卡在 6% 进不去"。
+	if get_node_or_null("/root/Loading"):
+		await Loading.goto_scene("res://scenes/demo/grand_battlefield_3d.tscn")
+	else:
+		get_tree().change_scene_to_file("res://scenes/demo/grand_battlefield_3d.tscn")
 
 
 func _open_settings() -> void:

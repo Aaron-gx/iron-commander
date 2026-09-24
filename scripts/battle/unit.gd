@@ -31,6 +31,18 @@ var fx: Effects
 var fog: Fog
 var splash_callback: Callable
 
+# ==================== 多人 / 确定性 ====================
+## 本对局的确定性上下文（单机同样注入，保证随机源与遍历顺序统一）
+var ctx: SimContext = null
+## 跨端一致的净 ID（由 ctx 单调分配，命令应用顺序决定）
+var net_id: int = 0
+## 归属玩家（合作战/PvP 所有权隔离；0 = 无主，如 AI 单位）
+var owner_peer: int = 0
+## 本单位随机源。多人模式指向 ctx.rng（全端共享同一确定性序列）
+var rng: SyncRNG = SyncRNG.new()
+## true 时不再由 _process 自行推进，改由固定 tick 外部驱动 sim_step()
+var sim_driven := false
+
 var hp := 100
 var armor := 0
 var ammo := 0
@@ -88,9 +100,31 @@ var _exp_debt := 0.0
 var _refuse_cooldown := 0.0
 var _no_fire_since := 0.0
 
+# ---- 按需重绘：缓存 _draw() 实际读取的可视状态（无变化则不 queue_redraw）----
+# 说明：Node2D.position 变化由节点变换处理，不需要重绘；只有下面这些“内容”变化才需要。
+var _vis_valid := false
+var _vis_facing := 1e30
+var _vis_fired := -1.0
+var _vis_hp := -1
+var _vis_ammo := -1.0
+var _vis_fuel := -1.0
+var _vis_cargo := -1
+var _vis_morale := -1.0
+var _vis_suppression := -1.0
+var _vis_selected := false
+var _vis_path_len := -1
+var _vis_seg := -1
+var _vis_deploy := -1.0
+var _vis_moving := false
+var _vis_build := -2.0
+var _vis_under_fire := false
+var _vis_rout := false
+var _vis_exp := -1
+
 
 static func create(unit_def: UnitDef, p_team: int, p_name: String, pos: Vector2,
-		p_map: BattleMap, p_fx: Effects, splash_cb: Callable) -> Unit:
+		p_map: BattleMap, p_fx: Effects, splash_cb: Callable,
+		p_ctx: SimContext = null, p_owner: int = 0) -> Unit:
 	var u := Unit.new()
 	u.def = unit_def
 	u.team = p_team
@@ -99,6 +133,11 @@ static func create(unit_def: UnitDef, p_team: int, p_name: String, pos: Vector2,
 	u.map = p_map
 	u.fx = p_fx
 	u.splash_callback = splash_cb
+	u.owner_peer = p_owner
+	if p_ctx != null:
+		u.ctx = p_ctx
+		u.rng = p_ctx.rng
+		u.net_id = p_ctx.assign_net_id()
 	u.hp = unit_def.max_hp
 	u.armor = unit_def.armor
 	u.ammo = unit_def.ammo_capacity
@@ -154,7 +193,7 @@ func order_attack(t: Unit) -> void:
 	if dead or rout_active or t == null or t.dead or t.team == team:
 		return
 	# 动摇（士气<50）时可能拒绝进攻命令
-	if morale < 50.0 and _refuse_cooldown <= 0.0 and randf() < 0.3:
+	if morale < 50.0 and _refuse_cooldown <= 0.0 and rng.randf() < 0.3:
 		_refuse_cooldown = 4.0
 		order_refused.emit(self, "%s 士气动搖，拒绝进攻命令！" % unit_name)
 		return
@@ -198,7 +237,16 @@ func order_build(tile: Vector2i, fort_type: String) -> void:
 
 # ==================== 主循环 ====================
 
+## 单机：由渲染帧驱动（行为与改造前一致）。
+## 多人：`sim_driven = true`，改由 battle_scene 的固定 10Hz tick 调用 `sim_step(TICK_DELTA)`。
 func _process(delta: float) -> void:
+	if sim_driven:
+		return
+	sim_step(delta)
+
+
+## 确定性仿真步进。多人模式下 dt 恒为 TICK_DELTA，保证各端位移与随机消耗一致。
+func sim_step(delta: float) -> void:
 	if dead:
 		return
 	under_fire = maxf(0.0, under_fire - delta)
@@ -219,13 +267,13 @@ func _process(delta: float) -> void:
 	if rout_active:
 		_update_rout(delta)
 		z_index = 10 + int(position.y)
-		queue_redraw()
+		_sync_redraw()
 		return
 	if morale_state() == MoraleState.LOCKED:
 		# 士气崩溃（压制）：无法移动和射击
 		path = []
 		z_index = 10 + int(position.y)
-		queue_redraw()
+		_sync_redraw()
 		return
 
 	# 架设进度
@@ -250,7 +298,51 @@ func _process(delta: float) -> void:
 	_apply_separation_physics(delta)
 	_check_mine_step()
 	z_index = 10 + int(position.y)
-	queue_redraw()
+	_sync_redraw()
+
+
+## 按需重绘：仅当 _draw() 读取的状态发生变化时才 queue_redraw()。
+## 静止且状态稳定的单位不再每帧重绘 —— 这是低帧下 2D 战场的主要开销之一。
+func _sync_redraw() -> void:
+	# 压制 / 士气崩溃时精灵按挂钟闪烁；选中单位含动态路径折线。这两类数量少，
+	# 直接逐帧重绘以维持动画与路径的实时性。
+	if is_suppressed() or morale_state() == MoraleState.LOCKED or selected:
+		queue_redraw()
+		_store_vis()
+		return
+	var build_p := float(build_order.get("progress", -1.0)) if not build_order.is_empty() else -1.0
+	var changed := (not _vis_valid) \
+		or _vis_facing != facing or _vis_fired != fired_recently \
+		or _vis_hp != hp or _vis_ammo != ammo or _vis_fuel != fuel or _vis_cargo != cargo \
+		or _vis_morale != morale or _vis_suppression != suppression \
+		or _vis_selected != selected or _vis_path_len != path.size() or _vis_seg != seg \
+		or _vis_deploy != deploy_progress or _vis_moving != _is_moving() \
+		or _vis_under_fire != (under_fire > 0.0) or _vis_rout != rout_active \
+		or _vis_exp != exp_level or _vis_build != build_p
+	if changed:
+		queue_redraw()
+	_store_vis()
+
+
+func _store_vis() -> void:
+	_vis_valid = true
+	_vis_facing = facing
+	_vis_fired = fired_recently
+	_vis_hp = hp
+	_vis_ammo = ammo
+	_vis_fuel = fuel
+	_vis_cargo = cargo
+	_vis_morale = morale
+	_vis_suppression = suppression
+	_vis_selected = selected
+	_vis_path_len = path.size()
+	_vis_seg = seg
+	_vis_deploy = deploy_progress
+	_vis_moving = _is_moving()
+	_vis_build = float(build_order.get("progress", -1.0)) if not build_order.is_empty() else -1.0
+	_vis_under_fire = under_fire > 0.0
+	_vis_rout = rout_active
+	_vis_exp = exp_level
 
 
 func _update_morale(delta: float) -> void:
@@ -258,7 +350,7 @@ func _update_morale(delta: float) -> void:
 		morale -= 3.0 * delta
 	var has_friendly_supply := false
 	if ammo <= 0 and def.ammo_capacity > 0:
-		for n in get_tree().get_nodes_in_group("units"):
+		for n in _units():
 			var u := n as Unit
 			if u != null and not u.dead and u.team == team and u.def.id == "supply_truck" and u.cargo > 0:
 				has_friendly_supply = true
@@ -387,7 +479,7 @@ func _update_supply_aura(delta: float) -> void:
 	if _supply_timer > 0.0 or cargo <= 0:
 		return
 	_supply_timer = 0.5
-	for n in get_tree().get_nodes_in_group("units"):
+	for n in _units():
 		var u := n as Unit
 		if u == null or u.dead or u == self or u.team != team:
 			continue
@@ -432,7 +524,7 @@ func _check_mine_step() -> void:
 	fx.explosion(pos, mine_w.splash_radius * BattleMap.TILE)
 	AudioManager.play("explosion", -4.0)
 	# 溅射波及附近单位（触发者已在循环外结算，不重复）
-	for n in get_tree().get_nodes_in_group("units"):
+	for n in _units():
 		var u := n as Unit
 		if u == null or u.dead or u == self:
 			continue
@@ -446,6 +538,13 @@ func _check_mine_step() -> void:
 		u.take_damage(maxi(3, int(sdmg * falloff)), null)
 	add_suppression(70.0)
 	take_damage(dmg, null)
+
+
+## 固定顺序的单位遍历源。多人下按 net_id 升序（各端一致）；单机保持原分组遍历。
+func _units() -> Array:
+	if ctx != null:
+		return ctx.units_sorted()
+	return get_tree().get_nodes_in_group("units")
 
 
 func is_vehicle() -> bool:
@@ -490,12 +589,14 @@ func _nearest_enemy(range_tiles: float) -> Unit:
 	var best: Unit = null
 	var best_d := range_tiles * BattleMap.TILE
 	var best_can_dmg := false
-	for n in get_tree().get_nodes_in_group("units"):
+	for n in _units():
 		var u := n as Unit
 		if u == null or u.dead or u.team == team:
 			continue
-		# 玩家单位只索敌迷雾内可见目标
-		if fog != null and fog.enabled and team == Team.PLAYER and not fog.is_visible_world(u.position):
+		# 只索敌「本方迷雾内可见」的目标。注意：过滤阵营由 fog.target_filter_team 决定，
+		# PvP 下为 -1（禁用），否则各端会因视野差异产生索敌分歧 → 锁步漂移。
+		if fog != null and fog.enabled and int(fog.target_filter_team) >= 0 \
+				and team == fog.target_filter_team and not fog.is_visible_world(u.position):
 			continue
 		var can_dmg := _can_damage_target(u)
 		var d := position.distance_to(u.position)
@@ -745,7 +846,7 @@ func _die(attacker: Unit) -> void:
 	fx.death_effect(position, team)
 	AudioManager.play("hit", -8.0)
 	# 身边友军阵亡 → 士气 -15
-	for n in get_tree().get_nodes_in_group("units"):
+	for n in _units():
 		var u := n as Unit
 		if u != null and not u.dead and u.team == team and u != self:
 			if u.position.distance_to(position) <= BattleMap.TILE * 5.0:
@@ -899,7 +1000,7 @@ func _apply_separation_physics(delta: float) -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
-	var units := tree.get_nodes_in_group("units")
+	var units := _units()
 	for n in units:
 		var other := n as Unit
 		if other == null or other == self or other.dead or not is_instance_valid(other):
@@ -911,7 +1012,8 @@ func _apply_separation_physics(delta: float) -> void:
 			var penetration := min_dist - dist
 			var normal: Vector2
 			if dist < 0.001:
-				var ang := float((get_instance_id() * 37 + other.get_instance_id() * 19) % 360) * (PI / 180.0)
+				# 锁步确定性：完全重叠时用 net_id 推导方向（实例 ID 跨端不一致，禁止使用）
+				var ang := float(((net_id * 37 + other.net_id * 19) % 360 + 360) % 360) * (PI / 180.0)
 				normal = Vector2.from_angle(ang)
 			else:
 				normal = offset / dist

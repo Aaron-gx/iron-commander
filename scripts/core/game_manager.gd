@@ -155,6 +155,24 @@ func goto_skill_tree() -> void:
 	get_tree().change_scene_to_file("res://scenes/menu/skill_tree.tscn")
 
 
+# ==================== 多人模式 ====================
+
+## 进入多人大厅（建连 / 选模式 / 就绪 / 开局）。
+func goto_multiplayer() -> void:
+	get_tree().change_scene_to_file("res://scenes/multiplayer/lobby_scene.tscn")
+
+
+## 进入天梯匹配大厅。
+func goto_rank_lobby() -> void:
+	get_tree().change_scene_to_file("res://scenes/multiplayer/rank_lobby.tscn")
+
+
+## 多人对局启动：config 携带 {mode, seed, players|teams, spectator, ...}。
+func start_multiplayer(config: Dictionary) -> void:
+	pending_battle = config
+	get_tree().change_scene_to_file("res://scenes/battle/battle_scene.tscn")
+
+
 var selected_chapter_idx: int = 0
 
 func goto_mission_select(chapter_idx: int = 0) -> void:

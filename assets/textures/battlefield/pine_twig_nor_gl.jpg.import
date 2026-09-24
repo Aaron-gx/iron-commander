@@ -16,7 +16,7 @@ dest_files=["res://.godot/imported/pine_twig_nor_gl.jpg-fbb86fc02cf88394125bc6e6
 [params]
 
 compress/mode=0
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

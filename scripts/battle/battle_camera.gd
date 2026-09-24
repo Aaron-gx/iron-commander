@@ -14,12 +14,21 @@ var _shake_strength := 0.0
 var _middle_dragging := false
 var _target_rotation := 0.0
 var _initial_focus := Vector2.ZERO
+## 地图包围盒缓存：地图尺寸不变，避免每次 _clamp_to_map（拖拽/边缘推屏/缩放时高频）重算。
+var _bounds_cache := Rect2()
+var _bounds_ready := false
+
+## 表现层私有随机源（震屏抖动不参与锁步一致性）
+var _vrng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	_vrng.randomize()
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	position_smoothing_enabled = true
-	position_smoothing_speed = 10.0
+	# 22.0：低帧（10Hz 逻辑 / 15~30fps）下 10.0 的平滑会带来明显拖影延迟。
+	# 提高响应速度（衰减时间常数 ≈ 1/22 ≈ 45ms）以消除拖影；仍保留轻插值手感。
+	position_smoothing_speed = 22.0
 	rotation_smoothing_enabled = false
 	ignore_rotation = true
 	rotation = 0.0
@@ -28,6 +37,7 @@ func _ready() -> void:
 
 func setup(p_map: BattleMap, focus: Vector2) -> void:
 	map = p_map
+	_bounds_ready = false  # 换了地图：包围盒缓存失效
 	_initial_focus = focus
 	position = focus
 	rotation = 0.0
@@ -72,7 +82,7 @@ func _process(delta: float) -> void:
 	if _shake_time > 0.0:
 		_shake_time -= delta
 		var falloff := _shake_time / 0.25
-		offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake_strength * falloff
+		offset = Vector2(_vrng.randf_range(-1, 1), _vrng.randf_range(-1, 1)) * _shake_strength * falloff
 		if _shake_time <= 0.0:
 			offset = Vector2.ZERO
 			_shake_strength = 0.0
@@ -162,11 +172,22 @@ func focus_world(pos: Vector2) -> void:
 	_clamp_to_map()
 
 
+## 地图包围盒（缓存；地图尺寸在 setup 后不变）。
+func _map_bounds() -> Rect2:
+	if not _bounds_ready:
+		if map.has_method("get_map_bounds"):
+			_bounds_cache = map.get_map_bounds()
+		else:
+			_bounds_cache = Rect2(Vector2.ZERO, map.map_pixel_size())
+		_bounds_ready = true
+	return _bounds_cache
+
+
 ## 解除死锁，留足余量允许自由拖动视角
 func _clamp_to_map() -> void:
 	if map == null:
 		return
-	var bounds: Rect2 = map.get_map_bounds() if map.has_method("get_map_bounds") else Rect2(Vector2.ZERO, map.map_pixel_size())
+	var bounds := _map_bounds()
 	var margin := 550.0
 	position.x = clampf(position.x, bounds.position.x - margin, bounds.end.x + margin)
 	position.y = clampf(position.y, bounds.position.y - margin, bounds.end.y + margin)

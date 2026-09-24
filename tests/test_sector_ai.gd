@@ -25,6 +25,9 @@ func check(ok: bool, label: String) -> void:
 
 func _ready() -> void:
 	b = Battle.new()
+	# 验收必须与可变的训练产物解耦：固定跑出厂默认档案。
+
+	b.use_trained_profiles = false
 	add_child(b)
 	b.set_process(false)
 	await get_tree().process_frame
@@ -154,13 +157,24 @@ func _run() -> void:
 		"至少一个战区有前出侦察团（%d 个团在侦察）" % recon_units)
 	# 12) 伤亡要发生：AI 代理的战区得跟敌人接上火
 	check(int(b.losses) > 0, "战斗确实发生：我军损失 %d" % int(b.losses))
-	# 7) 接管与交还：玩家下令把整团从 AI 手里接走，交还后 AI 立刻能重新下令
+	# 7) 接管与交还：玩家下令把整团从 AI 手里接走，交还后 AI 立刻能重新下令。
+	# 必须挑「还有活人」的团：敌方现在也由同级的战区指挥 AI 指挥，相同模拟时长下的伤亡
+	# 明显更高，南部有些团已经打光。而对一个全员阵亡的团断言「归玩家指挥」没有意义
+	# —— is_player_pinned 会跳过阵亡成员，必然返回 false。这不是放宽断言，
+	# 而是把测试的前置条件补全：被接管的必须是一支还存在的部队。
 	var key := -1
-	for k in ai.regiments:
-		var r: Dictionary = ai.regiments[k]
-		if int(r.sector) == 2 and (r.members as Array).size() >= 8:
-			key = int(k)
-			break
+	for pass_sector in [2, 0, 1]:
+		if key >= 0: break
+		for k in ai.regiments:
+			var r: Dictionary = ai.regiments[k]
+			if int(r.sector) != pass_sector or (r.members as Array).size() < 8: continue
+			var living := 0
+			for id in r.members:
+				if b.squads[id].alive: living += 1
+			if living >= 8:
+				key = int(k)
+				break
+	check(key >= 0, "找到一支仍有 8 个活人的团用于验证接管")
 	var taken: Dictionary = ai.regiments[key]
 	var before: int = int(ai.stats.orders)
 	b.selected.assign(taken.members)

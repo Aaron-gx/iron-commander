@@ -11,6 +11,8 @@ var music_slider: HSlider
 var mute_check: CheckBox
 var fullscreen_check: CheckBox
 var lang_opt: OptionButton
+var quality_opt: OptionButton
+var dynamic_check: CheckBox
 
 
 func _ready() -> void:
@@ -117,6 +119,23 @@ func _build_ui() -> void:
 	lang_opt.item_selected.connect(_on_language_selected)
 	lang_row.add_child(lang_opt)
 
+	# 画质档位
+	var quality_row := HBoxContainer.new()
+	box.add_child(quality_row)
+	quality_row.add_child(UITheme.make_label("画质：", 16))
+	quality_opt = OptionButton.new()
+	quality_opt.add_item("低", PerformanceManager.Quality.LOW)
+	quality_opt.add_item("中", PerformanceManager.Quality.MEDIUM)
+	quality_opt.add_item("高", PerformanceManager.Quality.HIGH)
+	quality_opt.item_selected.connect(_on_quality_selected)
+	quality_row.add_child(quality_opt)
+
+	# 动态分辨率（帧率自适应）
+	dynamic_check = CheckBox.new()
+	dynamic_check.text = "动态分辨率（自动保 60 帧）"
+	dynamic_check.toggled.connect(_on_dynamic_toggled)
+	box.add_child(dynamic_check)
+
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(spacer)
@@ -136,6 +155,9 @@ func _load_settings() -> void:
 	fullscreen_check.button_pressed = (mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
 	# 检测语言
 	lang_opt.selected = 0
+	# 检测画质与动态分辨率
+	quality_opt.select(PerformanceManager.get_quality())
+	dynamic_check.button_pressed = PerformanceManager.is_dynamic_enabled()
 
 
 func _on_master_volume_changed(val: float) -> void:
@@ -174,6 +196,15 @@ func _on_language_selected(idx: int) -> void:
 		Localization.set_language(Localization.LANG_ZH)
 	else:
 		Localization.set_language(Localization.LANG_EN)
+
+
+func _on_quality_selected(idx: int) -> void:
+	var level: int = quality_opt.get_item_id(idx)
+	PerformanceManager.set_quality(level)
+
+
+func _on_dynamic_toggled(toggled: bool) -> void:
+	PerformanceManager.set_dynamic_enabled(toggled)
 
 
 func _close() -> void:

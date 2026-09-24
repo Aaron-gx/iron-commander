@@ -35,29 +35,179 @@ var _selection_ring: MeshInstance3D
 var forest_positions: Array[Vector3] = []
 
 
+## 构建完成时发出。分帧构建下必须等它，不能假设 add_child() 返回即就绪。
+signal build_finished
+
+## 整体构建进度 0~1，由分帧构建过程持续更新。
+var build_progress := 0.0
+## 构建是否全部完成。
+var build_done := false
+## 是否分帧构建。由加载流程在进入战场前置位（Loading.enter_scene_and_wait），
+## 场景在 _prepare_build() 里消费。
+## 置位后每完成一段就让出一帧：窗口保持响应、进度条真实走动。
+## 自动化测试直接 add_child() 时不置位，保持"add_child 返回即就绪"的同步契约不变。
+var staged_build := false
+## 单次切片的时间预算（毫秒）。超过就让出一帧，把长阻塞切成短阻塞。
+const BUILD_SLICE_MS := 120
+
+## 对局随机种子。0 = 用出厂固定种子（保证单机每次开局的地形、植被与单位抖动一致）。
+## 训练器会给每一局注入不同种子，否则「N 局」其实是同一局的 N 次重放，胜率没有统计意义。
+## 注意只换单位侧的抖动，地形噪声种子是常量：训练要比较的是 AI，不是地图。
+var match_seed := 0
+## 跳过纯视觉构建（地形网格、远景山体）。headless 训练用：
+## 它们对玩法（高度场、通行性、掩体、树林）没有任何影响，但地形网格一段就要 7 秒 ——
+## 在要跑成百上千局的训练里，这是最大的固定开销。
+var skip_visual_build := false
+
+var _stage_index := 0
+var _stage_count := 1
+## 加权进度：进度条推进量 = 阶段权重 / 总权重。见 _build_stages 的说明。
+var _progress_total := 1.0
+var _progress_base := 0.0
+var _stage_weight := 0.0
+## 分帧构建前的 vsync 设置，构建结束后原样恢复。
+var _build_vsync_restore := 1
+## 本次构建让出了多少帧（诊断用：分帧开销应当与它成正比）。
+var _build_yields := 0
+## 上次让帧的时刻，`_slice` 的时间预算以它为起点。
+var _slice_clock := 0
+
+
 func _ready() -> void:
-	rng.seed = 20260918
+	# 构建期间关掉 _process：半成品世界上的战斗/相机/单位逻辑跑起来只会报错。
+	set_process(false)
+	_prepare_build()
+	await _run_build()
+
+
+## 播种随机数与噪声。子类在这里先挂自己的子系统，再调用 super（基类最后播种）。
+func _prepare_build() -> void:
+	var loading := get_node_or_null("/root/Loading")
+	staged_build = loading != null and loading.consume_staged_build()
+	rng.seed = match_seed if match_seed != 0 else 20260918
 	terrain_noise.seed = 7719
 	terrain_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	terrain_noise.frequency = 0.0018
 	detail_noise.seed = 1881
 	detail_noise.noise_type = FastNoiseLite.TYPE_PERLIN
 	detail_noise.frequency = 0.011
-	_create_materials()
-	_build_environment()
-	_build_terrain()
-	_build_distant_mountains()
-	_build_river()
-	_build_road_network()
-	_build_bridges()
-	_build_city()
-	_build_forest()
-	_build_bases_and_forts()
-	_build_ground_forces()
-	_build_air_war()
-	_build_battle_damage()
-	_build_camera()
-	_build_hud()
+
+
+## 构建阶段表：[阶段名, Callable, 预算权重]。子类在 super 的基础上追加自己的阶段，
+## 于是整棵"构建流水线"仍然是**同一个顺序**，只是多了一次让帧的机会。
+##
+## 权重只用于让进度条按真实耗时推进，不参与任何构建逻辑：
+## 地形一段就要 6.7 秒、导航 2.9 秒，而多数阶段不到 0.4 秒。
+## 若按段数等权推进，进度条会在最慢的那两段里停住不动 —— 那正是玩家最需要看到它在动的时刻。
+func _build_stages() -> Array:
+	return [
+		["材质", Callable(self, "_create_materials"), 0.3],
+		["环境光照", Callable(self, "_build_environment"), 0.1],
+		["地形网格", Callable(self, "_build_terrain"), 6.7],
+		["远景山体", Callable(self, "_build_distant_mountains"), 0.05],
+		["河流", Callable(self, "_build_river"), 0.3],
+		["道路网", Callable(self, "_build_road_network"), 0.5],
+		["桥梁", Callable(self, "_build_bridges"), 0.1],
+		["城区", Callable(self, "_build_city"), 1.5],
+		["植被", Callable(self, "_build_forest"), 0.5],
+		["基地与工事", Callable(self, "_build_bases_and_forts"), 0.15],
+		["地面部队", Callable(self, "_build_ground_forces"), 2.0],
+		["空中力量", Callable(self, "_build_air_war"), 0.1],
+		["战场残骸", Callable(self, "_build_battle_damage"), 0.1],
+		["摄像机", Callable(self, "_build_camera"), 0.02],
+		["HUD", Callable(self, "_build_hud"), 0.4],
+	]
+
+
+func _run_build() -> void:
+	var stages := _build_stages()
+	_stage_count = maxi(1, stages.size())
+	# 累计权重换算成"这一段占整体进度的多少"，让进度条按真实耗时推进。
+	_progress_total = 0.0
+	for entry in stages:
+		_progress_total += _stage_weight_of(entry)
+	if _progress_total <= 0.0:
+		_progress_total = 1.0
+	_progress_base = 0.0
+	if staged_build:
+		# 构建期间不渲染半成品世界。加载界面是不透明的全屏层，遮住下面的一切；
+		# 而每让出一帧都去画一遍正在长大的 2 万节点场景，纯属白烧时间。
+		visible = false
+		# 更重要的是关掉 vsync：开着时每个 `await process_frame` 都要等一个完整刷新
+		# 周期（实测每帧约 17ms；1100 余次让帧就是 19 秒纯等待）。
+		# 关掉之后让帧只花零点几毫秒，分帧几乎不额外花钱。收尾时原样恢复。
+		_build_vsync_restore = DisplayServer.window_get_vsync_mode()
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	for i in stages.size():
+		_stage_index = i
+		_stage_weight = _stage_weight_of(stages[i])
+		var stage_name := String(stages[i][0])
+		var step: Callable = stages[i][1]
+		var started := Time.get_ticks_msec()
+		await step.call()
+		var elapsed := Time.get_ticks_msec() - started
+		if elapsed >= 250:
+			# 分帧构建下这段日志就是"哪一段在拖时间"的第一手证据。
+			print("BUILD_STAGE ", stage_name, " ", elapsed, "ms")
+		_progress_base += _stage_weight
+		build_progress = clampf(_progress_base / _progress_total, 0.0, 1.0)
+		_report_build(stage_name)
+		if staged_build:
+			await get_tree().process_frame
+	if staged_build:
+		# 恢复可见后渲染器要真正编译材质/着色器并画第一帧。这一步必须留在
+		# 加载界面还盖着的时候做，否则玩家看到的是"进场后又莫名卡一下"。
+		visible = true
+		_report_build("编译着色器")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		DisplayServer.window_set_vsync_mode(_build_vsync_restore)
+	if staged_build:
+		print("BUILD 分帧完成 yields=", _build_yields, " stages=", _stage_count)
+	build_done = true
+	build_progress = 1.0
+	_report_build("完成")
+	set_process(true)
+	build_finished.emit()
+
+
+## 阶段权重：表项第三列，缺省为 1.0。
+func _stage_weight_of(entry: Array) -> float:
+	return float(entry[2]) if entry.size() > 2 else 1.0
+
+
+## 把当前阶段与进度回报给加载界面。没有加载界面（或同步构建）时静默跳过。
+func _report_build(stage_name: String) -> void:
+	if not staged_build:
+		return
+	var loading := get_node_or_null("/root/Loading")
+	if loading != null:
+		loading.report_scene_progress(build_progress, stage_name)
+
+
+## 时间切片：长循环内部调用，距上次让帧超过预算就让出一帧。
+## 调用方必须写成 `await _slice(...)`（函数本身因此成为协程）。
+## 同步构建模式下它立即返回，行为与改造前完全一致。
+##
+## 预算以"上次让帧的时刻"为起点（成员 _slice_clock），不能以循环开始时刻为起点：
+## 那样第一次让帧之后就永远超预算，每个检查点都会让帧 —— 实测会从应有的约 100 次
+## 暴涨到 1113 次，额外多花 4 秒。
+func _slice(done: float = 0.0, total: float = 0.0, stage_name := "") -> void:
+	if not staged_build:
+		return
+	var now := Time.get_ticks_msec()
+	if now - _slice_clock < BUILD_SLICE_MS:
+		return
+	_slice_clock = now
+	if total > 0.0:
+		var within := clampf(float(done) / total, 0.0, 1.0)
+		var next := clampf((_progress_base + _stage_weight * within) / _progress_total, 0.0, 1.0)
+		# 同一个阶段内部可能扫不止一遍（地形先建网格、再铺高度场），
+		# 后一遍的局部进度会从 0 重新开始。单调钳制保证进度条只前进不后退。
+		build_progress = maxf(build_progress, next)
+		_report_build(stage_name)
+	_build_yields += 1
+	await get_tree().process_frame
 
 
 func _process(delta: float) -> void:
@@ -143,8 +293,10 @@ func _create_materials() -> void:
 		var noise := FastNoiseLite.new()
 		noise.seed = 812 + key.length()
 		noise.frequency = 0.055
-		texture.width = 256
-		texture.height = 256
+		# 256→512：树皮/混凝土这类近距离可看清的表面，原来 256 的噪点贴图
+		# 在 1080P 近景是一块块糊斑。512 只多 4 倍像素、单张约 1MB，代价可忽略。
+		texture.width = 512
+		texture.height = 512
 		texture.noise = noise
 		var ramp := Gradient.new()
 		ramp.set_color(0, Color(0.42, 0.46, 0.38))
@@ -174,6 +326,13 @@ func _build_environment() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = 0.42
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	# 抗疲劳调色：只压对比与亮度曲线、略提饱和，不做任何屏幕空间后处理。
+	# 大面积明暗硬反差（雪坡 vs 谷地阴影）是长时间盯屏最容易累眼的因素，
+	# adjustment 属于 tonemap 之后的逐像素曲线，在兼容后端同样生效且几乎零成本。
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.0
+	env.adjustment_contrast = 0.96
+	env.adjustment_saturation = 1.06
 	env.fog_enabled = true
 	env.fog_light_color = Color("90a3ae")
 	env.fog_light_energy = 0.72
@@ -181,11 +340,16 @@ func _build_environment() -> void:
 	env.fog_sky_affect = 0.35
 	world.environment = env
 	add_child(world)
+	# 把环境登记给性能管理器，让低档位能关掉屏幕空间后处理（它只降级、不升级）。
+	var performance := get_node_or_null("/root/PerformanceManager")
+	if performance != null: performance.register_environment(env)
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
 	sun.light_color = Color("fff2dc")
-	sun.light_energy = 1.05
+	# 主光降到 0.95、补光抬到 0.32：缩小明暗比，硬阴影不再死黑。
+	# 这是「减轻视觉疲劳」里最直接的一项 —— 反差越大，瞳孔越累。
+	sun.light_energy = 0.95
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 3500.0
 	sun.rotation_degrees = Vector3(-48.0, -34.0, 0.0)
@@ -193,12 +357,15 @@ func _build_environment() -> void:
 
 	var fill := DirectionalLight3D.new()
 	fill.light_color = Color("91b8d2")
-	fill.light_energy = 0.24
+	fill.light_energy = 0.32
 	fill.rotation_degrees = Vector3(-24.0, 145.0, 0.0)
 	add_child(fill)
 
 
 func _build_terrain() -> void:
+	if skip_visual_build:
+		# 高度场是纯函数（_terrain_height），仿真完全不需要这张网格。
+		return
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var dx := WORLD_X / float(TERRAIN_COLS)
@@ -215,6 +382,10 @@ func _build_terrain() -> void:
 			_add_terrain_vertex(st, Vector3(x0, _terrain_height(x0, z0), z0))
 			_add_terrain_vertex(st, Vector3(x1, _terrain_height(x1, z1), z1))
 			_add_terrain_vertex(st, Vector3(x0, _terrain_height(x0, z1), z1))
+		# 一行 488 格、每格 6 个顶点，逐行让帧。整段是全场景最贵的一步（百万级顶点）。
+		# 地形要扫两遍（这里建网格、团级子类再铺一遍高度场），所以本遍只占该段权重的
+		# 前一半，后半段由子类的第二遍填满 —— 否则进度条会在第二遍上停住不动。
+		await _slice(float(iz + 1), float(TERRAIN_ROWS) * 2.0, "地形网格")
 	st.index()
 	st.generate_normals()
 	var mesh := st.commit()
@@ -274,9 +445,27 @@ func _tributary_z(x: float) -> float:
 	return 2300.0 + sin(absf(x) * 0.0015) * 340.0
 
 
+## 支流桥的 |x| 中心线。写成常量，而不是就地数组字面量：
+## 后者每次调用都要新建一个 Array 并逐个装箱，而这里是被
+## surface_height 每步调用上千次的路径。
+const TRIBUTARY_BRIDGE_X := [1600.0, 3200.0, 4800.0, 6200.0]
+## 支流桥判定关于 z 的**必要条件**范围。
+##
+## 推导：_tributary_z(x) = 2300.0 + sin(...) * 340.0，由 |sin| <= 1 得
+## 值域 [1960.0, 2640.0]；判定阈值是 110.0，所以 |z - _tributary_z(x)| <= 110
+## 蕴含 z ∈ [1850.0, 2750.0]。落在该区间外时**必然**返回 false。
+##
+## 原实现先算 _tributary_z(x)（一次 sin），再对新数组字面量遍历 4 次。
+## 把必要条件提到最前面之后，绝大多数点只花两次比较就返回 —— 既省掉 sin 的代价，
+## 也省掉每次调用的数组分配。这是纯短路重排：三个分支都是无副作用的 AND，行为完全等价。
+const TRIBUTARY_BRIDGE_Z_MIN := 2300.0 - 340.0 - 110.0
+const TRIBUTARY_BRIDGE_Z_MAX := 2300.0 + 340.0 + 110.0
+
+
 func _tributary_bridge(x: float, z: float) -> bool:
+	if z < TRIBUTARY_BRIDGE_Z_MIN or z > TRIBUTARY_BRIDGE_Z_MAX: return false
 	if absf(z - _tributary_z(x)) > 110.0: return false
-	for bx in [1600.0, 3200.0, 4800.0, 6200.0]:
+	for bx in TRIBUTARY_BRIDGE_X:
 		if absf(absf(x) - bx) < 26.0: return true
 	return false
 
@@ -518,6 +707,8 @@ func _build_forest() -> void:
 			scrub.append(Transform3D(basis.scaled(Vector3(scale*0.55,scale*0.22,scale*0.55)),p))
 		else:
 			transforms.append(Transform3D(basis.scaled(Vector3(scale,scale*rng.randf_range(0.85,1.1),scale)),p))
+		if i % 400 == 0:
+			await _slice(float(i), 18000.0, "植被")
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = 1.4
 	trunk.bottom_radius = 2.8
@@ -526,8 +717,8 @@ func _build_forest() -> void:
 	trunk.material = materials["bark"]
 	trunk.material.albedo_texture=load("res://assets/textures/battlefield/pine_bark_diff.jpg")
 	trunk.material.albedo_color=Color(0.75,0.75,0.75)
-	_forest_layer("ForestTrunks", trunk, transforms, Vector3(0, 12.5, 0))
-	_forest_layer("ForestHighlandTrunks",trunk,slender,Vector3(0,12.5,0))
+	await _forest_layer("ForestTrunks", trunk, transforms, Vector3(0, 12.5, 0))
+	await _forest_layer("ForestHighlandTrunks",trunk,slender,Vector3(0,12.5,0))
 	var foliage:=ShaderMaterial.new()
 	foliage.shader=load("res://shaders/foliage.gdshader")
 	foliage.set_shader_parameter("diffuse_map",load("res://assets/textures/battlefield/tree_leaves_diff.jpg"))
@@ -562,8 +753,8 @@ func _build_forest() -> void:
 	var crown:=ArrayMesh.new()
 	crown.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],lods)
 	crown.surface_set_material(0,foliage)
-	_forest_layer("BranchCanopy",crown,transforms,Vector3.ZERO)
-	_forest_layer("ForestUnderstory",crown,scrub,Vector3.ZERO)
+	await _forest_layer("BranchCanopy",crown,transforms,Vector3.ZERO)
+	await _forest_layer("ForestUnderstory",crown,scrub,Vector3.ZERO)
 	# Narrow mountain crowns use fewer ascending whorls and a pointed silhouette.
 	var pine:=SurfaceTool.new()
 	pine.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -582,7 +773,7 @@ func _build_forest() -> void:
 	pine.generate_tangents()
 	var pine_mesh:=pine.commit()
 	pine_mesh.surface_set_material(0,foliage)
-	_forest_layer("ForestHighlandCanopy",pine_mesh,slender,Vector3.ZERO)
+	await _forest_layer("ForestHighlandCanopy",pine_mesh,slender,Vector3.ZERO)
 
 
 
@@ -592,7 +783,9 @@ func _forest_layer(label: String, mesh: Mesh, transforms: Array[Transform3D], of
 		var key:=Vector2i(floori(transform.origin.x/1000),floori(transform.origin.z/1000))
 		if not chunks.has(key): chunks[key]=[]
 		chunks[key].append(transform)
-	for key in chunks: _forest_chunk(label+str(key),mesh,chunks[key],offset)
+	for key in chunks:
+		_forest_chunk(label+str(key),mesh,chunks[key],offset)
+		await _slice(0.0, 0.0, "植被")
 
 func _forest_chunk(label: String,mesh: Mesh,transforms: Array,offset: Vector3) -> void:
 	var mm := MultiMesh.new()
@@ -838,7 +1031,7 @@ func _build_hud() -> void:
 	status.add_theme_color_override("font_color", Color("77cbed"))
 	top.add_child(status)
 	var help := Label.new()
-	help.text = "左键指挥蓝方先锋坦克  ·  F 火力打击  ·  WASD 移动  ·  Q/E 升降  ·  右键环视  ·  滚轮推进  ·  Esc 返回"
+	help.text = "左键指挥蓝方先锋坦克  ·  F 火力打击  ·  WASD 移动  ·  Q/E 升降  ·  中键环视  ·  滚轮推进  ·  Esc 返回"
 	help.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	help.offset_left = 22
 	help.offset_top = -48

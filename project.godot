@@ -19,13 +19,20 @@ config/features=PackedStringArray("4.7")
 
 AudioManager="*res://scripts/core/audio_manager.gd"
 GameManager="*res://scripts/core/game_manager.gd"
+PerformanceManager="*res://scripts/core/performance_manager.gd"
+Loading="*res://scripts/core/loading.gd"
+SyncState="*res://scripts/multiplayer/sync_state.gd"
+NetworkManager="*res://scripts/multiplayer/network_manager.gd"
+CommandBus="*res://scripts/multiplayer/command_bus.gd"
 
 [display]
 
 window/size/viewport_width=1920
 window/size/viewport_height=1080
-window/size/window_width_override=1280
-window/size/window_height_override=720
+; 默认窗口 = 1920×1080。原先的 window_*_override=1280×720 会把 3D 的实际渲染分辨率
+; 压到 720p、再由系统放大到 1080p 屏幕 —— 这是「1080P 下看着不清晰」的首要原因，
+; 且它与引擎的 scaling_3d_scale 叠加，等于默认就额外降了一档清晰度。
+; 低配机器请改用设置里的「画质 = 低」或打开「动态分辨率」兜底，不要再压窗口尺寸。
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
@@ -33,3 +40,27 @@ window/stretch/aspect="expand"
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+renderer/anti_aliasing/quality/msaa_3d=1
+renderer/anti_aliasing/quality/msaa_2d=0
+renderer/anti_aliasing/quality/screen_space_aa=0
+renderer/anti_aliasing/quality/use_taa=false
+renderer/anti_aliasing/quality/debanding=false
+renderer/lights_and_shadows/directional_shadow/size=2048
+renderer/lights_and_shadows/directional_shadow/soft_shadow_filter_quality=0
+renderer/rendering/light_projector/soft_shadow_filter_quality=0
+renderer/rendering/light_culling/max_lights_per_object=16
+renderer/rendering/light_culling/max_lights_per_surface=16
+renderer/rendering/occlusion_culling/use_occlusion_culling=false
+renderer/rendering/volumetric_fog/use_filter=false
+renderer/rendering/volumetric_fog/volume_size=Vector3i(64, 64, 64)
+renderer/environment/defaults/default_clear_color=Color(0.1, 0.12, 0.12, 1)
+; 各向异性过滤 16x（枚举 4 = 16x，默认 2 = 4x）。地面在掠射角下的模糊主因就是缺它，
+; 在兼容（Compatibility）后端上同样生效，现代 GPU 上几乎零成本。
+; 键名不带 renderer/ 前缀：本项目 [rendering] 段里带 renderer/ 的那几条会变成
+; rendering/renderer/... 这种不存在的名字，引擎读不到。
+; 详见 CLARITY_AND_VISIBILITY_ACCEPTANCE.md 第 2.5 节（含其余无效键的清单与建议）。
+textures/default_filters/anisotropic_filtering_level=4
+; mipmap 偏置 -0.5：采样偏向更小的 mip，锐度提升，代价是极轻微的高频噪点。
+; -0.5 是可感知但不刺眼的经验值；若某台机器上噪点明显，改回 0.0 即可。
+textures/default_filters/texture_mipmap_bias=-0.5
+renderer/textures/vram_compression/import_etc2_astc=true

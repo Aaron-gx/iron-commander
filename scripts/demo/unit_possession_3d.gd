@@ -68,6 +68,8 @@ func _ready() -> void:
 	layer.hide()
 
 func enter(id: int) -> bool:
+	# 第一人称驾乘需要最高清晰度：暂停全局动态分辨率，固定 1.0 渲染缩放。
+	PerformanceManager.set_dynamic_enabled(false)
 	if active or battle.ui_modal or battle.outcome!="" or id<0 or id>=battle.squads.size(): return false
 	var u: Dictionary=battle.squads[id]
 	if not u.alive or not u.allied: return false
@@ -78,6 +80,9 @@ func enter(id: int) -> bool:
 	rts_camera.set_process(false)
 	rts_camera.set_process_unhandled_input(false)
 	u.possessed=true
+	# 原生存储接管了 `possessed` 的读取（武器扫描靠它跳过被接管单位），
+	# 直接写字典会让原生侧读到旧值。
+	battle.store_refresh(id)
 	u.erase("pending_route")
 	u.path=PackedVector3Array()
 	u.queue.clear()
@@ -142,8 +147,11 @@ func enter(id: int) -> bool:
 
 func leave() -> void:
 	if not active: return
+	# 退出驾乘后恢复全局动态分辨率调节。
+	PerformanceManager.set_dynamic_enabled(true)
 	var u: Dictionary=battle.squads[unit_id]
 	u.possessed=false
+	battle.store_refresh(unit_id)
 	battle._ground_unit(u,1.0)
 	u.hold=true
 	u.state="警戒" if u.alive else "阵亡"
@@ -177,7 +185,9 @@ func _input(event: InputEvent) -> void:
 			leave()
 		elif event.keycode==KEY_SPACE: jump()
 		elif event.keycode==KEY_P: toggle_pause()
-		elif event.keycode==KEY_R: battle.Weapons.reload_weapon(battle.squads[unit_id])
+		elif event.keycode==KEY_R:
+			battle.Weapons.reload_weapon(battle.squads[unit_id])
+			battle.store_refresh(unit_id)
 		elif event.keycode==KEY_C:
 			var u: Dictionary=battle.squads[unit_id]
 			if u.kind in battle.Models.INFANTRY:
@@ -345,6 +355,11 @@ func move_unit(input: Vector2,dt: float) -> void:
 		var clear: bool=battle.direct_clear(u.node.position,dest,radius)
 		if clear: u.node.position=dest
 	u.moved=start.distance_to(u.node.position)>0.01
+	# 玩家接管的单位不经过主移动循环，而表现层同步现在只遍历"本步动过谁"的表，
+	# 所以必须显式登记，否则这个单位的 impostor 不会跟随。
+	# 登记走 _mark_view_moved 而不是自己 push id：id 的取法（traffic_index）
+	# 收在一处，调用点各自去找下标容易漏。
+	if u.moved: battle._mark_view_moved(u)
 	measured_kph=battle._flat_distance(start,u.node.position)/maxf(dt,0.001)*0.36
 	if u.kind not in battle.Models.INFANTRY: u.fuel=maxf(0,float(u.get("fuel",100.0))-battle._flat_distance(start,u.node.position)*0.0005)
 	if not u.moved and dt>0: vehicle_speed=0
@@ -431,12 +446,15 @@ func fire() -> bool:
 		elif u.kind in ["fuel","supply","command"]: friend.suppression=maxf(0,friend.suppression-0.2)
 		else: return false
 		u.cooldown=1.5
+		battle.store_refresh(unit_id)
 		last_message="已执行支援"
 		return true
 	if u.kind in battle.INDIRECT and battle._flat_distance(u.node.position,hit.pos)<70:
 		last_message="最小射程 70 米"
 		return false
 	if not battle.Weapons.consume(u): return false
+	# `consume` 写在字典里的 ammo/cooldown 要同步回原生存储。
+	battle.store_refresh(unit_id)
 	var damage: float=battle.Ammo.spec(u.kind).damage
 	if hit.target>=0: damage*=battle.damage_multiplier(u,battle.squads[hit.target])
 	var muzzle: Vector3=camera.global_position+camera.global_basis*Vector3(0.55,-0.45,-2.5)

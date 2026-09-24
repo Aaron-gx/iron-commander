@@ -61,6 +61,8 @@ func setup(seed_value: int, random_map: bool, scenario: String = "") -> void:
 	watercraft.clear()
 	if scenario == "bridgehead":
 		_build_bridgehead()
+	elif scenario == "sym_battlefield":
+		_build_symmetric()
 	elif random_map:
 		_build_random()
 	else:
@@ -139,6 +141,26 @@ func _build_training_ground() -> void:
 		for x in range(1, 8):
 			if _get_tile(x, y) != "road":
 				_set_tile(x, y, "grass")
+
+
+## 对称战场（PvP 专用）：以中线为轴左右镜像，红蓝两侧地形与部署区完全对称。
+func _build_symmetric() -> void:
+	_build_training_ground()
+	# 右半区复制左半区的镜像，保证任何地形都是成对出现
+	for y in MAP_H:
+		for x in range(MAP_W / 2, MAP_W):
+			grid[y * MAP_W + x] = grid[y * MAP_W + (MAP_W - 1 - x)]
+	# 清理两侧部署区（保持对称）
+	for y in MAP_H:
+		for x in range(1, 7):
+			if _get_tile(x, y) != "road":
+				_set_tile(x, y, "grass")
+			var mx := MAP_W - 1 - x
+			if _get_tile(mx, y) != "road":
+				_set_tile(mx, y, "grass")
+	# 中央双线公路：行军主轴，本身左右对称
+	_road_v(MAP_W / 2 - 1, 2, MAP_H - 3)
+	_road_v(MAP_W / 2, 2, MAP_H - 3)
 
 
 ## 随机地图
