@@ -34,6 +34,7 @@ iron_commander/
 ├── shaders/               # 着色器（地形、水面等）
 ├── tests/                 # 自动化测试脚本
 ├── config/                # 运行时配置
+├── native/                # GDExtension C++ 源码（godot-cpp 以子模块引入）
 └── bin/                   # GDExtension 编译产物（Windows x86_64）
 ```
 
@@ -43,6 +44,8 @@ iron_commander/
 2. 用 Godot 打开 `project.godot`，直接运行主场景（主菜单）
 
 多人联机可参考根目录的 `启动多人-主机.bat` / `启动多人-客机.bat` 启动方式。
+
+> 克隆时如需从源码重新构建 C++ 扩展：`git submodule update --init` 后按 `native/README.md` 构建。仓库已内置编译好的 DLL（`bin/`），不构建也能直接运行。
 
 ## 环境要求
 

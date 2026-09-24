@@ -1,0 +1,28 @@
+OK   脚本已启动
+OK   PerformanceManager 已注册
+OK   LOW 视距应为 0.5，实际 0.50
+OK   LOW 渲染缩放应为清晰度地板 0.85，实际 0.85
+OK   LOW 网格 LOD 阈值应显著大于 1.0，实际 6.0
+OK   LOW 档也必须保留 MSAA（实际 msaa_3d=1）
+OK   渲染缩放不得低于 0.85 清晰度地板，实际 0.85
+OK   HIGH 视距应为 1.0，实际 1.00
+OK   HIGH 渲染缩放应为 1.0，实际 1.00
+OK   HIGH 网格 LOD 阈值应为 1.0，实际 1.0
+OK   LOW 的 LOD 阈值必须比 HIGH 更激进（6.0 > 1.0）
+OK   root.mesh_lod_threshold 应被同步为 6.0，实际 6.0
+OK   HIGH 档剔除距离应为 1000，实际 1000
+OK   LOW 档剔除距离应为 500，实际 500
+OK   低配必须更早剔除（500 < 1000）
+OK   硬切换模式应关闭淡出（淡出会引入透明混合开销）
+OK   LOW 档应关闭太阳阴影（阴影是最大的单项 GPU 开销）
+OK   MEDIUM 档应开启太阳阴影
+OK   MEDIUM 阴影距离应为 1200，实际 1200
+OK   HIGH 档应开启太阳阴影
+OK   HIGH 阴影距离应为 3500，实际 3500
+OK   瓶颈判定可用 cpu_bound=false timing=(cpu 0.00ms / frame 0.00ms)
+OK   关闭动态调度后 LOW 档视距应回到 0.5，实际 0.50
+OK   主战场实例化并运行 6 帧无崩溃
+OK   运行中切换画质档位未报错
+OK   HIGH 档粒子应带距离剔除，实际 2600
+OK   低配粒子剔除距离应更近（1300 < 2600）
+RESULT failures=0

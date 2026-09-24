@@ -1,0 +1,14 @@
+[configuration]
+
+entry_symbol = "perf_kernels_library_init"
+; Must stay <= the running engine version. The local engine is 4.7.2; the
+; extension is generated from the 4.7 API JSON, so 4.7 is the exact match.
+compatibility_minimum = "4.7"
+
+[libraries]
+
+; Debug builds of the project are run by the editor binary
+; (Godot_v4.7.2-stable_win64.exe --path iron_commander), which requests the
+; template_debug library. Release exports request template_release.
+windows.debug.x86_64 = "res://bin/perf_kernels.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "res://bin/perf_kernels.windows.template_release.x86_64.dll"

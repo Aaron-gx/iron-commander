@@ -13,6 +13,12 @@ export/
 *.pck
 *.zip
 
+# GDExtension native build intermediates (native/)
+*.o
+*.os
+*.obj
+.sconsign.dblite
+
 # OS noise
 Thumbs.db
 Desktop.ini

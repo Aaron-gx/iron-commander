@@ -1,0 +1,45 @@
+#!/usr/bin/env python
+"""SConstruct for the PerfKernels GDExtension.
+
+Always build through `native/build.ps1` -- that script puts MinGW-w64 on PATH
+first, and the plain `scons` command has no idea where g++ lives on this box.
+
+api_version is pinned to "4.7" because the local engine is
+4.7.2.stable.official. This is a correctness requirement, not a preference:
+godot-cpp refuses to load an extension that was generated from an API JSON
+NEWER than the loading engine (see src/godot.cpp in godot-cpp).
+"""
+
+env = SConscript("godot-cpp/SConstruct", {"api_version": "4.7"})
+
+env.Append(CPPPATH=["src/"])
+sources = Glob("src/*.cpp")
+
+# Mirror GDScript's arithmetic bit for bit.
+#
+# The GDScript kernels we replace mix float widths: Vector2/Vector3 components
+# are 32-bit real_t, but scalar comparisons like `clearance * clearance` and
+# `before - 0.01` are evaluated in 64-bit GDScript floats. GCC's default
+# -ffp-contract=fast is allowed to fuse a multiply and an add into a single FMA,
+# which rounds differently from the two-step float arithmetic Godot performs.
+# On a knife-edge separation decision that difference flips the result.
+#
+# The flag is applied to a CLONE, not to `env` itself: `env` is the same
+# environment godot-cpp's ~200 translation units were recorded against, and
+# mutating it here would change their recorded command lines and trigger a full
+# rebuild of the whole binding library on every edit to this file.
+kernel_env = env.Clone()
+if kernel_env["use_mingw"]:
+    kernel_env.Append(CCFLAGS=["-ffp-contract=off"], CXXFLAGS=["-ffp-contract=off"])
+
+# The library is written straight into the Godot project's bin/ directory so
+# that perf_kernels.gdextension can reference it with a res:// path. A path
+# outside the project would work while the editor runs the project, but breaks
+# in exported builds.
+library = kernel_env.SharedLibrary(
+    "../bin/perf_kernels{}{}".format(kernel_env["suffix"], kernel_env["SHLIBSUFFIX"]),
+    source=sources,
+)
+
+env.NoCache(library)
+Default(library)
