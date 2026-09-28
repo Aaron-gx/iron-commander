@@ -1,0 +1,11 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+CPU_BENCH units=2532
+CPU_BENCH_RESULT frames=211 wall=15.03239
+CPU_BENCH combat_peak_ms=45.215
+CPU_BENCH movement_peak_ms=54.622
+CPU_BENCH hud_peak_ms=35.257
+CPU_BENCH routes_peak_ms=22.28
+CPU_BENCH effects_peak_ms=15.369
+CPU_BENCH lod_peak_ms=18.644
+CPU_BENCH shots=0 losses=0 kills=0

@@ -1,0 +1,14 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+Vulkan 1.3.260 - Forward+ - Using Device #1: AMD - Radeon RX 550X
+
+BENCHMARK {"avg_fps":47.5288303294647,"frames":238,"kills":0,"losses":0,"max_ms":36.756,"one_percent_low_fps":27.6301610838391,"p95_ms":33.382,"p99_ms":35.744,"pending_paths":0,"scenario":"paused_2532","shots":0,"static_peak_mib":215.64487361908,"wall_seconds":5.007487}
+BENCHMARK CPU_WORST_MS paused_2532 {"effects":0.033,"hud":6.143,"lod":11.422,"objectives_ai":0.015}
+BENCHMARK visibility_jobs=0 max_completed_latency_s=0.0 expired_jobs=0
+V8 order_ms=52.468
+BENCHMARK {"avg_fps":15.1976671580912,"frames":304,"kills":0,"losses":0,"max_ms":98.915,"one_percent_low_fps":10.387182217144,"p95_ms":89.56,"p99_ms":94.041,"pending_paths":181,"scenario":"three_sector_march","shots":0,"static_peak_mib":220.280722618103,"wall_seconds":20.00307}
+BENCHMARK CPU_WORST_MS three_sector_march {"combat":14.494,"command_ai":1.272,"effects":12.676,"hud":12.595,"intelligence":4.521,"lod":11.852,"movement_paths":39.822,"objectives_ai":0.022,"routes":18.965}
+BENCHMARK visibility_jobs=0 max_completed_latency_s=0.13681266666667 expired_jobs=0
+BENCHMARK {"avg_fps":13.3740134003622,"frames":402,"kills":11,"losses":11,"max_ms":1825.222,"one_percent_low_fps":2.05072593647425,"p95_ms":111.002,"p99_ms":131.476,"pending_paths":1083,"scenario":"three_sector_battle","shots":57,"static_peak_mib":230.038934707642,"wall_seconds":30.058292}
+BENCHMARK CPU_WORST_MS three_sector_battle {"combat":291.293,"command_ai":2.762,"effects":15.192,"hud":17.946,"intelligence":6.027,"lod":15.109,"movement_paths":41.449,"objectives_ai":0.018,"routes":24.203}
+BENCHMARK visibility_jobs=446 max_completed_latency_s=0.758349 expired_jobs=10
+V8 END routes=1083 shots=57 losses=22

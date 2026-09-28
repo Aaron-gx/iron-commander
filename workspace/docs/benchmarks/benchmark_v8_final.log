@@ -1,0 +1,14 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+OpenGL API 3.3.0 Core Profile Context 26.5.2.260413 - Compatibility - Using Device: ATI Technologies Inc. - AMD Radeon(TM) Graphics
+
+BENCHMARK {"avg_fps":23.8677440566334,"frames":120,"kills":0,"losses":0,"max_ms":66.715,"one_percent_low_fps":15.3685375299686,"p95_ms":60.352,"p99_ms":63.421,"pending_paths":0,"scenario":"paused_2532","shots":0,"static_peak_mib":181.771820068359,"wall_seconds":5.027706}
+BENCHMARK CPU_WORST_MS paused_2532 {"effects":0.036,"hud":6.694,"lod":10.47,"objectives_ai":0.009}
+BENCHMARK visibility_jobs=0 max_completed_latency_s=0.0 expired_jobs=0
+V8 order_ms=48.433
+BENCHMARK {"avg_fps":12.0861353897876,"frames":242,"kills":0,"losses":0,"max_ms":117.3,"one_percent_low_fps":8.61979795193601,"p95_ms":105.765,"p99_ms":114.499,"pending_paths":289,"scenario":"three_sector_march","shots":0,"static_peak_mib":186.343795776367,"wall_seconds":20.022943}
+BENCHMARK CPU_WORST_MS three_sector_march {"combat":13.292,"command_ai":1.615,"effects":12.577,"hud":11.32,"intelligence":4.548,"lod":11.022,"movement_paths":31.987,"objectives_ai":0.012,"routes":4.571}
+BENCHMARK visibility_jobs=0 max_completed_latency_s=0.11403144444444 expired_jobs=0
+BENCHMARK {"avg_fps":11.9155224076225,"frames":358,"kills":0,"losses":4,"max_ms":252.012,"one_percent_low_fps":6.1044843542066,"p95_ms":118.603,"p99_ms":132.687,"pending_paths":1168,"scenario":"three_sector_battle","shots":22,"static_peak_mib":192.216940879822,"wall_seconds":30.044843}
+BENCHMARK CPU_WORST_MS three_sector_battle {"combat":17.757,"command_ai":2.879,"effects":11.982,"hud":11.814,"intelligence":4.258,"lod":12.089,"movement_paths":27.995,"objectives_ai":0.017,"routes":18.604}
+BENCHMARK visibility_jobs=0 max_completed_latency_s=0.73339900000001 expired_jobs=0
+V8 END routes=1168 shots=22 losses=4

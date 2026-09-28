@@ -1,0 +1,10 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+SMOKE start
+SMOKE OK   PerformanceManager Autoload 已注册 quality= 2
+SMOKE OK   脚本解析 OK: res://scripts/core/performance_manager.gd 
+SMOKE OK   脚本解析 OK: res://scripts/demo/battle_effects_3d.gd 
+SMOKE OK   脚本解析 OK: res://scripts/demo/regiment_battle.gd 
+SMOKE OK   脚本解析 OK: res://scripts/menu/settings_dialog.gd 
+SMOKE OK   主战场实例化并运行 OK 
+SMOKE_RESULT failures=0
