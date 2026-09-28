@@ -159,6 +159,13 @@ public:
 	/// Simulation tier of a unit (0 = full rate .. 3 = sleep), mirroring the
 	/// `SimTier` enum on the GDScript side.
 	void store_set_tier(int64_t id, int64_t value);
+	/// Batch variant for the LOD pass: one crossing for the whole force.
+	///
+	/// `_update_sim_tier` used to call `store_set_tier` once per unit -- 2532
+	/// GDExtension crossings per LOD pass (~3 ms, the very per-unit-call
+	/// antipattern the kernels exist to avoid). The pass now fills a
+	/// PackedInt32Array and hands it over once.
+	void store_set_tier_all(const PackedInt32Array &tiers);
 	int64_t store_tier(int64_t id) const;
 
 	bool store_is_alive(int64_t id) const;
@@ -215,6 +222,71 @@ public:
 	Dictionary tick_weapons_store(const Array &squads, double dt, const Dictionary &capacity_by_kind,
 			const PackedStringArray &logistics_kinds, const PackedStringArray &indirect_kinds,
 			int64_t step_index, const PackedInt32Array &tier_divisors);
+
+	/// Batch scan + integration for the front half of `_move_units`.
+	///
+	/// `_move_units` was the single largest block in a simulation step. Its cost
+	/// splits into three very different populations:
+	///
+	///   1. Units tier-skipped this step (simulation LOD): pure `continue`, but
+	///      still one interpreted iteration each.
+	///   2. "Lite" movers (tier > 1, marching): straight-line integration with
+	///      separation / cover / multi-point ground fitting deliberately skipped
+	///      -- pure arithmetic on Dictionary-read fields.
+	///   3. Full-rate units: the guard expression calls back into GDScript
+	///      helpers (`_can_engage`, LOS caches), so their per-unit work stays
+	///      in GDScript.
+	///
+	/// This kernel owns the WHOLE loop for populations 1 and 2 and hands
+	/// population 3 back as an id list plus its per-unit `udt` (delta * divisor,
+	/// which differs per tier). The caller then runs the existing per-unit
+	/// GDScript block for exactly those ids. Crossing count per step: one call
+	/// in, one result out -- never per unit.
+	///
+	/// Behaviour contracts kept:
+	///   * Tier gating happens BEFORE the attack-plane check, exactly like the
+	///     GDScript loop (skipped planes do not autopilot this step).
+	///   * `moved` is written false for every non-skipped non-plane unit before
+	///     any branch, `defend_pause` decays unconditionally -- both match the
+	///     interpreter's observable dictionary state bit for bit.
+	///   * Arrival / queue-pop branches are decided here with the same
+	///     conditions; the queue POP itself (it mutates an Array and requests a
+	///     route) returns to GDScript as an id list.
+	///   * With `lod_active == false` every unit is full-rate, so the returned
+	///     `full` list plus the caller's unchanged GDScript block reproduces the
+	///     reference loop exactly -- that equivalence is what
+	///     tests/verify_move_kernel.gd asserts over 120 steps.
+	///
+	/// With `lod_active == true` there is ONE accepted, documented deviation:
+	/// lite commits are batched before the full-rate pass instead of being
+	/// interleaved in id order, so a full-rate mover may see a lite unit's new
+	/// traffic position one resolution earlier than before. Tier batching
+	/// already changes when units move; this only widens that window inside a
+	/// single step, and only for units that skip separation entirely anyway.
+	///
+	/// `strings` must carry the state strings written by the arrival branch:
+	///   "arrived" ("已到达"), "retreat" ("撤退休整"),
+	///   "arrived_states" (Array: "移动", "遇敌展开", "推进并还击").
+	/// They come from the caller so this file stays ASCII-only (a mismatched
+	/// execution charset in the compiler would silently corrupt them).
+	///
+	/// Returns:
+	///   flight     PackedInt32Array  attack_plane ids (caller runs autopilot)
+	///   queue      PackedInt32Array  ids whose queued order must be popped
+	///   full       PackedInt32Array  ids deferred to the GDScript per-unit block
+	///   full_udt   PackedFloat64Array  delta * tier divisor, parallel to `full`
+	///   lite       PackedInt32Array  ids that moved on the lite path
+	///   lite_xz    PackedFloat32Array  next x,z per lite mover (2 entries each)
+	///   lite_h     PackedFloat32Array  heading x,z per lite mover (2 entries each)
+	///   lite_udt   PackedFloat64Array  delta * divisor per lite mover
+	///   lite_inf   PackedByteArray   1 when the lite mover is infantry
+	///   lite_tank  PackedByteArray   1 when the lite mover is a tank kind
+	///   gated      int64             units skipped by tier gating (diagnostics)
+	///   scanned    int64             units walked (diagnostics)
+	Dictionary move_scan(const Array &squads, double dt, int64_t step_index,
+			const PackedInt32Array &tier_divisors, bool lod_active,
+			const Dictionary &speed_by_kind, const Dictionary &infantry_kinds,
+			const Dictionary &tank_kinds, const Dictionary &strings);
 
 private:
 	void weapon_tick_store(int64_t id, const Dictionary &unit, double dt,

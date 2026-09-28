@@ -12,8 +12,17 @@ NEWER than the loading engine (see src/godot.cpp in godot-cpp).
 
 env = SConscript("godot-cpp/SConstruct", {"api_version": "4.7"})
 
-env.Append(CPPPATH=["src/"])
-sources = Glob("src/*.cpp")
+# The kernel sources live in this directory (native/*.cpp), NOT in src/ -- an
+# earlier revision pointed Glob() at "src/*.cpp", which matched nothing and
+# silently linked an EMPTY DLL: the extension loaded, ping() worked, but
+# PerfKernels/TrafficIndex were missing and every caller fell back to GDScript
+# with no error anywhere. Sources are globbed from "." and the empty-glob case
+# is now a hard error so this class of failure can never be silent again.
+sources = Glob("*.cpp")
+if not sources:
+    raise Exception("SConstruct: no *.cpp sources found in native/ -- refusing to link an empty extension")
+
+env.Append(CPPPATH=["."])
 
 # Mirror GDScript's arithmetic bit for bit.
 #

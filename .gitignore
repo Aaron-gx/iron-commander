@@ -19,6 +19,10 @@ export/
 *.obj
 .sconsign.dblite
 
+# godot-cpp upstream dependency (354 MB). Clone it once to build the kernels:
+#   git clone --branch 4.7 --depth 1 https://github.com/godotengine/godot-cpp native/godot-cpp
+native/godot-cpp/
+
 # OS noise
 Thumbs.db
 Desktop.ini

@@ -298,7 +298,10 @@ var _sim_accum := 0.0
 ## 但这是把"每帧 CPU 随单位数线性增长"按住的主要手段。被跳过的单位会在下一趟
 ## 用 divisor 倍的 dt 一次性补回位移，因此**平均速度不变**，只是分批发车。
 enum SimTier { FULL, HALF, QUARTER, SLEEP }
-const SIM_TIER_DIVISOR := {SimTier.FULL: 1, SimTier.HALF: 2, SimTier.QUARTER: 4, SimTier.SLEEP: 8}
+## SLEEP 取 1/16：休眠档单位在 30Hz 下约 0.53 秒才发一次车，反应延迟仍在
+## "远处/屏外单位 0.2~1 秒可接受"的取舍之内（用户已拍板），而每步被跳过的
+## 全量扫描再减一半。位移由 divisor 倍 dt 补回，平均速度与到达时间不变。
+const SIM_TIER_DIVISOR := {SimTier.FULL: 1, SimTier.HALF: 2, SimTier.QUARTER: 4, SimTier.SLEEP: 16}
 ## 分级距离（世界单位）。
 ##
 ## 取值依据是"屏幕上还能不能看出刷新频率"，而不是"还能不能看见"。用世界单位换算：
@@ -306,7 +309,7 @@ const SIM_TIER_DIVISOR := {SimTier.FULL: 1, SimTier.HALF: 2, SimTier.QUARTER: 4,
 ##   450 米 → 约 22 像素。1/2 频下单步位移（约 0.5 米）只有 1 像素，肉眼完全无法分辨；
 ##   1100 米 → 约 9 像素，1/2 频；
 ##   2600 米 → 约 4 像素，1/4 频；
-##   更远：1/8 频（默认视距下大多已被剔除，根本不渲染）。
+##   更远：1/16 频（默认视距下大多已被剔除，根本不渲染）。
 ##
 ## 上一版取 900/2000/4500，实测 tier 分布是 full=1266 / half=0 / quarter=645 / sleep=621 ——
 ## 半频档空置，等于把一大片"只有 10~20 像素高"的单位全按全频在算。每步 1505 个移动单位里
@@ -321,6 +324,10 @@ const SIM_QUARTER_RANGE := 2600.0
 var sim_lod_enabled := true
 ## 上一趟分级统计（诊断用，推给 PerformanceManager 显示）。
 var _sim_tier_counts := {"full": 0, "half": 0, "quarter": 0, "sleep": 0}
+## LOD 主趟的档位缓冲：主趟内逐单位只写这里，收尾一次批量进原生存储。
+var _pending_tiers := PackedInt32Array()
+## 本趟实际归类过的单位数（0 = 本趟没有档位更新，flush 直接跳过）。
+var _tier_updates := 0
 ## 分离力空间索引的重建间隔（模拟步数）。单位一步位移远小于一格（64 米），
 ## 让格子归属短暂过期是安全的；代价换来的是这一项从"每步 12ms"变成"每 4 步 12ms"。
 const TRAFFIC_REBUILD_INTERVAL := 4
@@ -1579,7 +1586,10 @@ func _process(delta: float) -> void:
 	_lod_tick+=delta
 	if _lod_tick>LOD_INTERVAL:
 		_lod_tick=0
-		_update_soldier_lod()
+		_update_soldier_lod(true)
+	elif _lod_cursor>0:
+		# 上一趟还没扫完：继续分片，不等到下一个 LOD_INTERVAL。
+		_update_soldier_lod(true)
 	stamp=_record_cost("lod",stamp)
 	# 弹道与粒子推进留在渲染帧：炮弹是高速可见物，跟着 30Hz 的模拟步走会出现肉眼可见的台阶。
 	if not paused and outcome=="":
@@ -1602,6 +1612,11 @@ func _process(delta: float) -> void:
 		else:
 			stamp=_sim_tick(delta,stamp)
 	stamp=_record_cost("objectives_ai",stamp)
+	# 渲染插值：模拟 30Hz、渲染 120Hz 时，不插值的画面每 4 帧跳一次位置 ——
+	# 这正是"卡顿感"的最后一个来源。见 _interp_active 处的完整说明。
+	if not paused and outcome == "":
+		_apply_render_interpolation(delta)
+		stamp=_record_cost("interp",stamp)
 	if not paused: _sync_soldier_transforms()
 	# 表现层同步的耗时此前没有单独计时，于是"整帧减去各已知阶段"总差出十来毫秒，
 	# 只能靠猜。这一项就是那笔差额的主要来源，先让它有个名字。
@@ -1649,6 +1664,10 @@ func _sim_tier_pinned(u: Dictionary) -> bool:
 
 ## 给一个单位定模拟档位。距离由调用方（LOD 主趟）算好传进来，避免重复算。
 ## 玩家选中/亲自接管的单位永远全频 —— 玩家手指底下的东西不允许有延迟。
+##
+## 原生存储的档位**不在这里逐单位写入**：那是一趟 2532 次跨语言调用（约 3ms），
+## 正是"逐单位回调反而更贵"的铁律反例。本函数只写进 _pending_tiers 缓冲，
+## LOD 主趟收尾时由 _flush_sim_tiers 一次批量送进内核（store_set_tier_all）。
 func _update_sim_tier(id: int, u: Dictionary, flat: float) -> void:
 	if not _sim_lod_active():
 		_sim_tier_counts["full"] += 1
@@ -1662,8 +1681,8 @@ func _update_sim_tier(id: int, u: Dictionary, flat: float) -> void:
 		elif flat > SIM_FULL_RANGE:
 			tier = SimTier.HALF
 	u.sim_tier = tier
-	# 原生存储需要这个档位来决定武器计时的分频（见 use_weapon_tier_gating）。
-	store_set_tier(id, tier)
+	if _pending_tiers.size() > id: _pending_tiers[id] = tier
+	_tier_updates += 1
 	match tier:
 		SimTier.HALF:
 			_sim_tier_counts["half"] += 1
@@ -1707,7 +1726,9 @@ func _sim_tick(dt: float, stamp: int) -> int:
 	elapsed += dt
 	_drain_routes()
 	stamp=_record_cost("routes",stamp)
+	if _interp_active(): _interp_begin_step()
 	_move_units(dt)
+	if _interp_active(): _interp_end_step()
 	stamp=_record_cost("movement_paths",stamp)
 	_cache_clock+=dt
 	if _cache_clock>=0.5:
@@ -1828,6 +1849,22 @@ func _move_units(delta: float) -> void:
 	var loop_stamp:=Time.get_ticks_usec()
 	# 每趟只判一次开关，别放进 2500 次循环里。
 	var lod_active:=_sim_lod_active()
+	# 原生移动扫描内核独占整段循环（tier 门控 / 守卫扫描 / 到站 / 队列 / 轻量档积分
+	# 全部在 C++ 里），只有全频单位逐单位回到 GDScript。探测失败自动整体回退，
+	# 游戏照常能玩，最多是慢一些 —— 理由同武器内核。
+	if use_native_move and _move_kernel_ready():
+		_move_units_native(delta,lod_active)
+	else:
+		_move_units_script(delta,lod_active)
+	_record_cost("move_loop",loop_stamp)
+
+
+## 参考实现：改造前的逐单位 GDScript 循环，原样保留。
+##
+## 两个存在理由：一是没编出扩展的机器上的回退路径；二是等价验证
+## （tests/verify_move_kernel.gd）的参考侧 —— 两侧在 headless 全量路径下
+## 必须逐位一致，这段代码就是"一致"的定义。
+func _move_units_script(delta: float,lod_active: bool) -> void:
 	# 本步真正移动过的单位 id，供 _sync_soldier_transforms 增量遍历。
 	#
 	# 原实现每渲染帧扫全部 2532 个单位，只为找出"移动中的 impostor 步兵"（实测 1.59ms/帧）。
@@ -1951,7 +1988,9 @@ func _move_units(delta: float) -> void:
 				_moved_ids.append(id)
 				if infantry:
 					next.y=surface_height(next.x,next.z)
-					node.position=next
+					# 插值开启时节点位置由渲染帧摆，模拟步只写权威目标。
+					if _interp_active(): _move_targets[id]=next
+					else: node.position=next
 					node.rotation.y=lerp_angle(node.rotation.y,atan2(-heading.z,heading.x),minf(1,udt*8))
 				else:
 					node.position=next
@@ -1968,7 +2007,160 @@ func _move_units(delta: float) -> void:
 		if u.waypoint>=u.path.size():
 			if u.state in ARRIVED_STATES: u.state="已到达"
 			if u.get("ai_retreat",false): u.resting=true; u.hold=true; u.state="撤退休整"
-	_record_cost("move_loop",loop_stamp)
+
+
+## 原生路径：move_scan 独占整段循环，这里只做四类收尾。
+##
+## 顺序刻意安排为 飞机 → 队列 → 轻量档提交 → 全频段：轻量档的 commit_step 必须先于
+## 全频段的 separated_step，后者依赖 positions 里的最新位置。与参考实现相比，这是
+## **有意的批次差异**：轻量档（分离力跳过档）的提交从"逐单位交错"变成"整批先行"，
+## 只影响同一模拟步内全频单位看到的邻居位置新鲜度，且仅当分级模拟开启时存在。
+## LOD 关闭时没有轻量档，原生与参考路径逐位一致（verify_move_kernel.gd 的验收项）。
+func _move_units_native(delta: float,lod_active: bool) -> void:
+	# 每步重建速度表：SPECS 可能被升级系统改动，几十个键的重建代价可忽略。
+	# 字符串常量（含中文状态串）从 GDScript 传入，C++ 源码保持 ASCII。
+	var speeds: Dictionary={}
+	for kind in SPECS:
+		speeds[kind]=float(SPECS[kind].speed)
+	var res: Dictionary=_weapon_kernel.call("move_scan",squads,delta,_sim_step_index,
+		_tier_divisors_packed(),lod_active,speeds,_infantry_kinds(),_tank_kinds(),_move_strings)
+	_moved_ids.clear()
+	# 1) 飞机：autopilot 需要整支车队的状态与场景树，留在 GDScript。
+	for id in res.flight:
+		var u: Dictionary=squads[id]
+		Flight.autopilot(self,u,delta*float(int(SIM_TIER_DIVISOR.get(int(u.get("sim_tier",0)),1))))
+	# 2) 队列弹出：会改数组并请求寻路，与参考实现逐行相同。
+	for id in res.queue:
+		var u: Dictionary=squads[id]
+		var next: Dictionary=u.queue.pop_front()
+		u.formation_goal=next.pos
+		u.formation_order=next.get("formation_order",0)
+		u.target=next.target
+		u.focus=next.target>=0
+		u.building=next.building
+		u.march=next.target<0 and next.building<0
+		u.force_move=next.mode=="move"
+		u.hold=false
+		u.state="移动" if u.march else "遇敌展开"
+		_request_route(u,next.pos)
+	# 3) 轻量档：贴地 + 写节点。位置与朝向由内核积分，这里只补 y 与表现。
+	var lite: PackedInt32Array=res.lite
+	var lite_xz: PackedFloat32Array=res.lite_xz
+	var lite_h: PackedFloat32Array=res.lite_h
+	var lite_udt: PackedFloat64Array=res.lite_udt
+	var lite_inf: PackedByteArray=res.lite_inf
+	var lite_tank: PackedByteArray=res.lite_tank
+	for i in lite.size():
+		var id: int=lite[i]
+		var u: Dictionary=squads[id]
+		var next:=Vector3(lite_xz[i*2],0.0,lite_xz[i*2+1])
+		tactics.commit_step(u,next)
+		next.y=surface_height(next.x,next.z)
+		var node: Node3D=u.node
+		if lite_inf[i]==1:
+			var udt: float=float(lite_udt[i])
+			var heading:=Vector3(lite_h[i*2],0.0,lite_h[i*2+1])
+			node.rotation.y=lerp_angle(node.rotation.y,atan2(-heading.z,heading.x),minf(1,udt*8))
+			# 插值开启时节点位置由渲染帧摆，模拟步只写权威目标。
+			if _interp_active(): _move_targets[id]=next
+			else: node.position=next
+		elif not _interp_active():
+			node.position=next
+		if lite_tank[i]==1:
+			var gun: Node3D=u.model.get_node("TankRig/Turret/GunPitch")
+			gun.position.x=move_toward(gun.position.x,14,float(lite_udt[i])*12)
+		_moved_ids.append(id)
+		_view_dirty=true
+	# 3b) 轻量档到站未移动的坦克：参考实现里它们会落到炮塔回位代码，内核只登记不写节点。
+	for i in int(res.lite_stop.size()):
+		var u: Dictionary=squads[int(res.lite_stop[i])]
+		var gun: Node3D=u.model.get_node("TankRig/Turret/GunPitch")
+		gun.position.x=move_toward(gun.position.x,14,float(res.lite_stop_udt[i])*12)
+	# 4) 全频段：逐单位回 GDScript（guard 里的 _can_engage/LOS 无法批量）。
+	var full: PackedInt32Array=res.full
+	var full_udt: PackedFloat64Array=res.full_udt
+	for i in full.size():
+		_move_full_unit(full[i],squads[full[i]],float(full_udt[i]))
+
+
+## 全频单位在 GDScript 里的那一半：guard 表达式（_can_engage / LOS 缓存）、
+## 分离力、掩体阻挡与四点贴地。u.moved 与 defend_pause 已由内核写好，
+## 所以这里不再重写 moved=false —— 与参考实现的可观察字典状态保持一致。
+func _move_full_unit(id: int,u: Dictionary,udt: float) -> void:
+	var kind: String=u.kind
+	var infantry: bool=kind in Models.INFANTRY
+	var mv_t:=Time.get_ticks_usec()
+	# 显式 bool 标注：右值里混着 Variant（u.hold / _can_engage 的返回），
+	# 用 `:=` 会因无法推断类型而在**解析期**整体失败 —— 现场表现是场景压根建不起来。
+	var guard_ok: bool=not u.hold and float(u.get("defend_pause",0))<=0 and u.waypoint<u.path.size() and (u.march or not _can_engage(u)) and not (u.bombard and _flat_distance(u.node.position,u.fire_position)<=weapon_range(u))
+	_mv_guard_us+=float(Time.get_ticks_usec()-mv_t)
+	if guard_ok:
+		var node: Node3D=u.node
+		var p: Vector3=node.position
+		var diff: Vector3=u.path[u.waypoint]-p
+		diff.y=0
+		var distance:=diff.length()
+		if distance<3:
+			u.waypoint=u.waypoint+1
+		else:
+			mv_t=Time.get_ticks_usec()
+			var speed: float=SPECS[kind].speed
+			speed*=float(u.get("formation_pace",1.0))
+			if not infantry and u.get("fuel",100.0)<=0: speed*=0.2
+			var stance: String=u.stance
+			if stance=="prone": speed*=0.3
+			elif stance=="crouch": speed*=0.6
+			if woods.has(cell_at(p)): speed*=0.8 if infantry else 0.55
+			# 只遍历真候选（见 _work_filters）：非铁丝网工事不可能满足
+			# `kind in TRENCH_KINDS`，所以匹配集合与相对顺序都不变。
+			_trench_loop_units+=1
+			for work in _trench_works:
+				_trench_loop_iters+=1
+				var wpos: Vector3=work.pos
+				if absf(p.x-wpos.x)>=45.0: continue
+				if absf(p.z-wpos.z)>=45.0: continue
+				if _flat_distance(p,wpos)<45: speed*=0.25
+			_mv_speed_us+=float(Time.get_ticks_usec()-mv_t)
+			var heading:=diff/distance
+			var travel:=minf(speed*(1.0-float(u.suppression)*0.45)*udt,minf(distance,16))
+			var next:=p+heading*travel
+			mv_t=Time.get_ticks_usec()
+			next=tactics.separated_step(u,next,heading,travel)
+			_mv_sep_us+=float(Time.get_ticks_usec()-mv_t)
+			travel=_flat_distance(p,next)
+			if travel<0.01: return
+			mv_t=Time.get_ticks_usec()
+			var blocked: bool=physical_cover.blocks(next,4 if infantry else 18)
+			_mv_clear_us+=float(Time.get_ticks_usec()-mv_t)
+			if blocked:
+				if not u.has("pending_route"): _request_route(u,u.path[-1])
+				return
+			if not infantry: u.fuel=maxf(0,float(u.get("fuel",100.0))-travel*0.0005)
+			mv_t=Time.get_ticks_usec()
+			tactics.commit_step(u,next)
+			u.heading=heading
+			u.moved=true
+			_view_dirty=true
+			_moved_ids.append(id)
+			if infantry:
+				next.y=surface_height(next.x,next.z)
+				# 插值开启时节点位置由渲染帧摆，模拟步只写权威目标。
+				if _interp_active(): _move_targets[id]=next
+				else: node.position=next
+				node.rotation.y=lerp_angle(node.rotation.y,atan2(-heading.z,heading.x),minf(1,udt*8))
+			else:
+				node.position=next
+				_ground_unit(u,udt)
+			_mv_write_us+=float(Time.get_ticks_usec()-mv_t)
+	if kind in TANK_KINDS:
+		var gun: Node3D=u.model.get_node("TankRig/Turret/GunPitch")
+		gun.position.x=move_toward(gun.position.x,14,udt*12)
+	# 步兵的 detailed_ready 恒为假（squads.append 处写死），这行在参考实现里
+	# 从不生效；保留同一短路顺序只为不改变语义。
+	if infantry and u.detailed_ready and u.model.visible: u.model.animate_unit(u,udt)
+	if u.waypoint>=u.path.size():
+		if u.state in ARRIVED_STATES: u.state="已到达"
+		if u.get("ai_retreat",false): u.resting=true; u.hold=true; u.state="撤退休整"
 
 func _ground_unit(u: Dictionary,delta: float) -> void:
 	if u.kind=="attack_plane": return
@@ -2385,6 +2577,84 @@ var _moved_ids := PackedInt32Array()
 var _possession_moved_id := -1
 
 
+## 渲染插值（render interpolation）。
+##
+## 模拟/渲染解耦之后还有最后一层台阶：模拟 30Hz、渲染 120Hz 时，若渲染帧直接
+## 读模拟位置，画面每 4 帧才更新一次 —— 高帧率下这种"跳格"反而比 60fps 时更显眼，
+## 它就是高帧率下剩余卡顿感的来源。大型 RTS 的标准解法是**状态插值**：
+##
+##   模拟步：把步兵的新位置写进 _move_targets（权威模拟状态），不直接写节点；
+##   渲染帧：node.position = lerp(上一模拟状态, 当前模拟状态, alpha)，
+##            alpha = _sim_accum / SIM_DT（本帧时间在两个模拟状态之间的位置）。
+##
+## 结果是渲染帧永远在两个真实模拟状态之间平滑移动，模拟频率与画面平滑度彻底脱钩，
+## 同时让分级模拟的"批次刷新"也变得不可见（批次只影响 _move_targets 何时更新，
+## 插值照样逐帧追）。
+##
+## 范围刻意收窄到**步兵**：数量最大（上千）、位移小、且自带 MultiMesh impostor
+## 表现层；车辆的四点贴地会写 basis，直接插值位置会出现悬空/侧倾穿帮，维持直写。
+## 玩家接管的单位由 possession 驱动直写，不在 _moved_ids 里，天然被排除。
+##
+## 确定性护栏：`_sim_decoupled()` 为假（headless 训练 / 手工步进验收）时整层旁路，
+## 模拟照旧直写节点 —— 验收基线与训练结果都不会漂移。
+var render_interpolation := true
+## 上一模拟步的目标位置（插值起点）。权威状态永远在 _move_targets / 字典里，
+## 节点位置只是显示值，所以任何一路读节点位置的 gameplay 逻辑读到的都是
+## "最多落后一个模拟步"的显示位置 —— 与重建间隔为 4 步的空间索引过期同量级。
+var _render_prev := PackedVector3Array()
+var _move_targets := PackedVector3Array()
+## 正在插值的单位 id（= 上一步移动过的步兵）。
+var _interp_ids := PackedInt32Array()
+var _interp_size := -1
+
+
+func _interp_active() -> bool:
+	return render_interpolation and _sim_decoupled()
+
+
+func _interp_ensure_size() -> void:
+	if _interp_size != squads.size():
+		_interp_size = squads.size()
+		_render_prev.resize(_interp_size)
+		_move_targets.resize(_interp_size)
+
+
+## 模拟步开头：把上一模拟状态冻结为插值起点，并把已停止单位的显示位置落定。
+func _interp_begin_step() -> void:
+	_interp_ensure_size()
+	for id in _interp_ids:
+		_render_prev[id] = _move_targets[id]
+		# 本步不再移动的单位不在新的 _interp_ids 里，显示位置必须落到最终值。
+		var node: Node3D = squads[id].node
+		if node != null and is_instance_valid(node):
+			node.position = _move_targets[id]
+
+
+## 模拟步结尾：本步移动过的步兵进入插值集合。
+func _interp_end_step() -> void:
+	var inf: Dictionary = _infantry_kinds()
+	_interp_ids.clear()
+	for id in _moved_ids:
+		var u: Dictionary = squads[id]
+		var node: Node3D = u.node
+		if node != null and is_instance_valid(node) and inf.has(u.kind):
+			_interp_ids.append(id)
+
+
+## 渲染帧：把步兵节点摆到两个模拟状态之间。每帧只碰 _interp_ids，
+## 无模拟步的帧代价 = 移动步兵数 ×（一次 lerp + 一次写节点）。
+func _apply_render_interpolation(delta: float) -> void:
+	if not _interp_active() or _interp_ids.is_empty():
+		return
+	var alpha := clampf(_sim_accum / SIM_DT, 0.0, 1.0)
+	if alpha >= 1.0:
+		return
+	for id in _interp_ids:
+		var node: Node3D = squads[id].node
+		if node != null and is_instance_valid(node):
+			node.position = _render_prev[id].lerp(_move_targets[id], alpha)
+
+
 ## 供表现层同步的外部写入点（玩家接管驱动）登记"这个单位动过"。
 ## 让调用方只传字典、由这里统一查 id：每个调用点各自去找下标容易漏也容易错。
 func _mark_view_moved(u: Dictionary) -> void:
@@ -2408,7 +2678,7 @@ func _weapon_kernel_ready() -> bool:
 			# 陈旧 DLL 会让每次调用抛一个运行时错误，洪流之下游戏看起来就是卡死，
 			# 而现场表现与"原生代码在 release 下有 bug"无法区分。
 			if _weapon_kernel != null:
-				for method_name in ["tick_weapons", "classify_tiers", "add", "ping",
+				for method_name in ["tick_weapons", "classify_tiers", "store_set_tier_all", "add", "ping",
 						"configure_store", "attach_squads", "store_sync_all", "store_refresh_unit",
 						"store_mismatch_count", "store_set_tier", "store_tier",
 						"tick_weapons_store"]:
@@ -2420,6 +2690,47 @@ func _weapon_kernel_ready() -> bool:
 		if use_native_weapons and _weapon_kernel == null:
 			push_warning("原生 PerfKernels 不可用，武器计时回退到 GDScript 实现")
 	return _weapon_kernel != null
+
+
+## 原生移动扫描内核开关与探测。与武器内核**共用**同一个 PerfKernels 实例；
+## 探测失败（扩展没编出来 / DLL 陈旧缺 move_scan）只降级、不报错。
+##
+## **默认关闭，这是实测后的决定，不是保守。** verify_move_kernel.gd 证明它逐位等价，
+## 但同机 A/B 显示它与调优后的 GDScript 循环互有胜负（0.81x~1.05x，噪声级）：
+## 这份 GDScript 的扫描路径已经被压到每单位只有几次字典操作，而 C++ 侧的
+## Variant 读取（has + operator[]）单次成本与之相当 —— 与 perf_kernels.h 顶部
+## "原生守卫扫描 5.45ms 反而慢于解释器 2.68ms" 的历史实测完全一致。
+## 只有当"每单位重活"（积分/分离/索敌）占比远高于扫描时它才有净收益，
+## 想开它做实验时置 true 即可，行为由 verify_move_kernel.gd 把关。
+var use_native_move := false
+var _move_kernel_probed := false
+var _move_kernel_ok := false
+func _move_kernel_ready() -> bool:
+	if not use_native_move: return false
+	if not _weapon_kernel_ready(): return false
+	if not _move_kernel_probed:
+		_move_kernel_probed = true
+		_move_kernel_ok = _weapon_kernel.has_method("move_scan")
+		if not _move_kernel_ok:
+			push_warning("原生 move_scan 缺失 —— 多半是 DLL 陈旧，移动主循环回退到 GDScript 实现")
+	return _move_kernel_ok
+
+
+## move_scan 的字符串配置：到站状态串与 ARRIVED_STATES 从 GDScript 传入，
+## C++ 源码保持 ASCII（执行字符集不匹配时中文串会被静默写坏）。
+var _move_strings := {
+	"arrived": "已到达",
+	"retreat": "撤退休整",
+	"arrived_states": ARRIVED_STATES,
+}
+
+
+## 兵种 → 是否坦克（供内核识别需要炮塔回位的轻量档单位）。
+var _tank_lookup := {}
+func _tank_kinds() -> Dictionary:
+	if _tank_lookup.is_empty():
+		for kind in TANK_KINDS: _tank_lookup[kind]=true
+	return _tank_lookup
 
 
 ## 惰性建立/重建原生单位存储。
@@ -3569,38 +3880,57 @@ func _detail_visible_cap() -> int:
 	return DETAIL_VISIBLE_MAX_LOW if performance_mode else DETAIL_VISIBLE_MAX
 
 
-func _update_soldier_lod() -> void:
+## LOD 主趟趟内单帧扫描预算（微秒）。实测完整 scan 段 ~16ms（2532 单位的距离 +
+## 定档 + 远处 impostor 写入），是 0.3 秒一次的帧率尖刺来源；分片后每帧最多
+## 吃掉这个预算，尖刺从 22~33ms 压到 ~1.5ms，一趟仍在 LOD_INTERVAL 内扫完。
+const LOD_SLICE_BUDGET_USEC := 1500
+## 分片游标与跨片累积的优先级表（sliced 模式下 scan 分多帧跑完）。
+var _lod_cursor := 0
+var _lod_priority: Array[int] = []
+
+
+func _update_soldier_lod(sliced: bool = false) -> void:
 	if soldier_lod==null: return
 	var camera:=get_viewport().get_camera_3d()
 	# 分帧构建期间场景整体不可见，相机可能尚未成为当前相机。缺了这道判断会直接空引用。
 	if camera==null: return
-	_detail_budget=_detail_visible_cap()
-	_detail_created=0
-	detail_count=0
-	detail_impostor_count=0
-	_sim_tier_counts["full"]=0
-	_sim_tier_counts["half"]=0
-	_sim_tier_counts["quarter"]=0
-	_sim_tier_counts["sleep"]=0
-	# 战略视图判定：镜头够高就说明玩家在看全局，此时远处单位改用图标。
-	_strategic_mode = strategic_zoom_enabled and camera.position.y >= STRATEGIC_CAMERA_HEIGHT
-	if _strategic_mode and _strategic_icons == null:
-		_strategic_icons = StrategicIconsScript.new()
-		_strategic_icons.name = "StrategicIcons"
-		add_child(_strategic_icons)
-		_strategic_icons.build(squads.size())
-	elif not _strategic_mode and _strategic_icons != null:
-		_hide_all_strategic_icons()
-	_strategic_count = 0
+	if _pending_tiers.size()!=squads.size(): _pending_tiers.resize(squads.size())
+	if _lod_distance.size()!=squads.size(): _lod_distance.resize(squads.size())
+	if _lod_cursor==0:
+		_tier_updates=0
+		_detail_budget=_detail_visible_cap()
+		_detail_created=0
+		detail_count=0
+		detail_impostor_count=0
+		_sim_tier_counts["full"]=0
+		_sim_tier_counts["half"]=0
+		_sim_tier_counts["quarter"]=0
+		_sim_tier_counts["sleep"]=0
+		# 战略视图判定：镜头够高就说明玩家在看全局，此时远处单位改用图标。
+		_strategic_mode = strategic_zoom_enabled and camera.position.y >= STRATEGIC_CAMERA_HEIGHT
+		if _strategic_mode and _strategic_icons == null:
+			_strategic_icons = StrategicIconsScript.new()
+			_strategic_icons.name = "StrategicIcons"
+			add_child(_strategic_icons)
+			_strategic_icons.build(squads.size())
+		elif not _strategic_mode and _strategic_icons != null:
+			_hide_all_strategic_icons()
+		_strategic_count = 0
+		_lod_priority.clear()
 	# 距离按 id 存进预分配的 PackedFloat32Array。原实现用 Dictionary 存 2532 条，
 	# 排序比较器每次比较要做两次字典查找（约 2.8 万次/趟）—— 这是本趟最大的单项开销。
-	if _lod_distance.size()!=squads.size(): _lod_distance.resize(squads.size())
 	var camera_position: Vector3=camera.position
 	# 只有步兵参与排序与名额分配：车辆/飞机/工事永远用自己的模型，不经过这条路径。
-	var priority: Array[int]=[]
 	# 查表提到循环外：本趟要判 2532 次兵种，逐次调用会白白多出 2532 次函数调用。
 	var infantry_lookup:=_infantry_kinds()
-	for id in squads.size():
+	var scan_stamp:=Time.get_ticks_usec()
+	var slice_deadline:=Time.get_ticks_usec()+(LOD_SLICE_BUDGET_USEC if sliced else 0)
+	while _lod_cursor<squads.size():
+		# 预算检查必须在循环体最前面：continue 路径（非步兵/远处步兵）会绕过
+		# 任何放在循环末尾的检查 —— 那正是预算形同虚设的原因。
+		if sliced and Time.get_ticks_usec()>=slice_deadline: break
+		var id: int=_lod_cursor
+		_lod_cursor+=1
 		var u: Dictionary=squads[id]
 		var node_position: Vector3=u.node.position
 		var dx:=camera_position.x-node_position.x
@@ -3614,7 +3944,14 @@ func _update_soldier_lod() -> void:
 			# 远处步兵必然是 impostor（或已被迷雾隐藏）：不参与排序，也不占高模名额。
 			if _present_unit(id,u,camera,false)==View.IMPOSTOR: detail_impostor_count+=1
 			continue
-		priority.append(id)
+		_lod_priority.append(id)
+	_lod_scan_us_total+=float(Time.get_ticks_usec()-scan_stamp)
+	if _lod_cursor<squads.size(): return
+	# 本趟 scan 完成：收尾段（排序/名额/表现）实测只有 ~0.7ms，整段同步执行。
+	_lod_cursor=0
+	_lod_passes+=1
+	var present_stamp:=Time.get_ticks_usec()
+	var priority: Array[int]=_lod_priority
 	# 近的优先：建模预算与同屏高模名额都该先给离相机近的单位，
 	# 否则屏幕外或远处的单位会把名额占满。
 	priority.sort_custom(_lod_nearer)
@@ -3641,7 +3978,30 @@ func _update_soldier_lod() -> void:
 		detail_count+=1
 		# 兜底：声称在显示高模，模型就必须真的可见。
 		if not u.model.visible: lod_invariant_fixes+=1
+	_lod_present_us_total+=float(Time.get_ticks_usec()-present_stamp)
+	_flush_sim_tiers()
 	_push_sim_stats()
+
+
+## LOD 主趟分段计时（累计值 + 趟数，供基准脚本折算每趟）。scan 含远处步兵的
+## 即时 impostor 写入；present 含排序、名额分配与近处单位的全部表现写入。
+var _lod_scan_us_total := 0.0
+var _lod_present_us_total := 0.0
+var _lod_passes := 0
+
+
+## 把本趟 LOD 归类出的档位一次性写进原生存储（一次跨语言，替代 2532 次）。
+## 档位驱动武器/扫描的门控分频，必须在下一模拟步之前生效 —— 挂在主趟收尾
+## 正好满足（主趟在 _process 里、下一模拟步由累积器触发）。
+func _flush_sim_tiers() -> void:
+	if _tier_updates<=0: return
+	_tier_updates=0
+	if use_native_store and _weapon_kernel != null and _weapon_kernel.call("store_ready"):
+		_weapon_kernel.call("store_set_tier_all",_pending_tiers)
+		return
+	# 内核不可用时的回退：维持与逐单位路径相同的最终状态。
+	for id in squads.size():
+		store_set_tier(id,int(_pending_tiers[id]))
 
 
 ## LOD 排序比较器。用方法引用而不是闭包：闭包每次创建都要捕获环境，

@@ -1,5 +1,7 @@
 #include "perf_kernels.h"
 
+#include <godot_cpp/classes/node3d.hpp>
+
 #include <cstdint>
 #include <vector>
 
@@ -266,6 +268,7 @@ void PerfKernels::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("store_set_ammo", "id", "value"), &PerfKernels::store_set_ammo);
 	ClassDB::bind_method(D_METHOD("store_set_reserve", "id", "value"), &PerfKernels::store_set_reserve);
 	ClassDB::bind_method(D_METHOD("store_set_tier", "id", "value"), &PerfKernels::store_set_tier);
+	ClassDB::bind_method(D_METHOD("store_set_tier_all", "tiers"), &PerfKernels::store_set_tier_all);
 	ClassDB::bind_method(D_METHOD("store_tier", "id"), &PerfKernels::store_tier);
 	ClassDB::bind_method(D_METHOD("store_is_alive", "id"), &PerfKernels::store_is_alive);
 	ClassDB::bind_method(D_METHOD("store_is_possessed", "id"), &PerfKernels::store_is_possessed);
@@ -280,6 +283,10 @@ void PerfKernels::_bind_methods() {
 			D_METHOD("tick_weapons_store", "squads", "dt", "capacity_by_kind", "logistics_kinds",
 					"indirect_kinds", "step_index", "tier_divisors"),
 			&PerfKernels::tick_weapons_store);
+	ClassDB::bind_method(
+			D_METHOD("move_scan", "squads", "dt", "step_index", "tier_divisors", "lod_active",
+					"speed_by_kind", "infantry_kinds", "tank_kinds", "strings"),
+			&PerfKernels::move_scan);
 }
 
 String PerfKernels::ping() const {
@@ -568,6 +575,18 @@ void PerfKernels::store_set_tier(int64_t id, int64_t value) {
 	mirror_set(squads_, id, weapon_keys().sim_tier, value);
 }
 
+void PerfKernels::store_set_tier_all(const PackedInt32Array &tiers) {
+	// Deliberately does NOT mirror into the Dictionaries: the GDScript LOD pass
+	// has already written `u.sim_tier` for every unit it classified this pass.
+	// Mirror-writing 2532 dictionaries here would reintroduce the cost this
+	// batch call exists to remove.
+	const int64_t count = MIN(tiers.size(), static_cast<int64_t>(tier_.size()));
+	const int32_t *src = tiers.ptr();
+	for (int64_t i = 0; i < count; i++) {
+		tier_[static_cast<size_t>(i)] = static_cast<int64_t>(src[i]);
+	}
+}
+
 int64_t PerfKernels::store_tier(int64_t id) const {
 	return id >= 0 && id < static_cast<int64_t>(tier_.size()) ? tier_[static_cast<size_t>(id)] : 0;
 }
@@ -792,5 +811,303 @@ Dictionary PerfKernels::tick_weapons_store(const Array &squads, double dt,
 	result["ticked"] = ticked;
 	result["gated"] = gated;
 	result["candidates"] = candidates;
+	return result;
+}
+
+// ---------------------------------------------------------------------------
+// move_scan
+// ---------------------------------------------------------------------------
+
+namespace {
+
+struct MoveKeys {
+	Variant alive;
+	Variant possessed;
+	Variant sim_tier;
+	Variant kind;
+	Variant moved;
+	Variant defend_pause;
+	Variant waypoint;
+	Variant path;
+	Variant hold;
+	Variant march;
+	Variant bombard;
+	Variant queue;
+	Variant pending_route;
+	Variant detailed_ready;
+	Variant model;
+	Variant node;
+	Variant ai_retreat;
+	Variant resting;
+	Variant state;
+	Variant formation_pace;
+	Variant suppression;
+	Variant fuel;
+	Variant heading;
+};
+
+const MoveKeys &move_keys() {
+	// Function-local statics, never namespace-scope globals: a global StringName
+	// would construct during DllMain and take the whole extension down (see the
+	// WeaponKeys comment at the top of this file).
+	static const MoveKeys keys{
+		Variant(StringName("alive")),
+		Variant(StringName("possessed")),
+		Variant(StringName("sim_tier")),
+		Variant(StringName("kind")),
+		Variant(StringName("moved")),
+		Variant(StringName("defend_pause")),
+		Variant(StringName("waypoint")),
+		Variant(StringName("path")),
+		Variant(StringName("hold")),
+		Variant(StringName("march")),
+		Variant(StringName("bombard")),
+		Variant(StringName("queue")),
+		Variant(StringName("pending_route")),
+		Variant(StringName("detailed_ready")),
+		Variant(StringName("model")),
+		Variant(StringName("node")),
+		Variant(StringName("ai_retreat")),
+		Variant(StringName("resting")),
+		Variant(StringName("state")),
+		Variant(StringName("formation_pace")),
+		Variant(StringName("suppression")),
+		Variant(StringName("fuel")),
+		Variant(StringName("heading")),
+	};
+	return keys;
+}
+
+Node3D *node_of(const Dictionary &unit, const Variant &key) {
+	const Variant *value = v_field(unit, key);
+	if (value == nullptr) {
+		return nullptr;
+	}
+	Object *object = value->get_type() == Variant::OBJECT ? static_cast<Object *>(*value) : nullptr;
+	return Object::cast_to<Node3D>(object);
+}
+
+/// The arrival-state writes shared by the early-continue branch and the
+/// post-movement check. Mirrors `_move_units` exactly:
+///   if u.state in ARRIVED_STATES: u.state = arrived
+///   if u.get("ai_retreat", false): resting = hold = true; u.state = retreat
+void write_arrival_states(Dictionary &unit, const MoveKeys &keys,
+		const Array &arrived_states, const String &arrived_state,
+		const String &retreat_state) {
+	const Variant *state_value = v_field(unit, keys.state);
+	if (state_value != nullptr && arrived_states.has(*state_value)) {
+		unit.set(keys.state, arrived_state);
+	}
+	if (v_truthy(unit, keys.ai_retreat)) {
+		unit.set(keys.resting, true);
+		unit.set(keys.hold, true);
+		unit.set(keys.state, retreat_state);
+	}
+}
+
+} // namespace
+
+Dictionary PerfKernels::move_scan(const Array &squads, double dt, int64_t step_index,
+		const PackedInt32Array &tier_divisors, bool lod_active,
+		const Dictionary &speed_by_kind, const Dictionary &infantry_kinds,
+		const Dictionary &tank_kinds, const Dictionary &strings) {
+	const MoveKeys &keys = move_keys();
+	const int64_t tier_count = tier_divisors.size();
+	const int32_t *divisor_ptr = tier_count > 0 ? tier_divisors.ptr() : nullptr;
+
+	const String arrived_state = strings.get("arrived", String());
+	const String retreat_state = strings.get("retreat", String());
+	const Array arrived_states = strings.get("arrived_states", Array());
+	static const String plane_kind("attack_plane");
+
+	PackedInt32Array flight_ids;
+	PackedInt32Array queue_ids;
+	PackedInt32Array full_ids;
+	PackedFloat64Array full_udts;
+	PackedInt32Array lite_ids;
+	PackedFloat32Array lite_xz;
+	PackedFloat32Array lite_h;
+	PackedFloat64Array lite_udts;
+	PackedByteArray lite_inf;
+	PackedByteArray lite_tank;
+	PackedInt32Array lite_stop_ids;
+	PackedFloat64Array lite_stop_udts;
+
+	int64_t gated = 0;
+	int64_t scanned = 0;
+	const int64_t count = squads.size();
+
+	for (int64_t id = 0; id < count; id++) {
+		const Variant entry = squads[id];
+		if (entry.get_type() != Variant::DICTIONARY) {
+			continue;
+		}
+		Dictionary unit = entry;
+		const Dictionary &ro = unit;
+		scanned++;
+
+		if (!v_truthy(ro, keys.alive) || v_truthy(ro, keys.possessed)) {
+			continue;
+		}
+
+		// Tier gating BEFORE the plane check, exactly like the GDScript loop.
+		int64_t divisor = 1;
+		if (lod_active && divisor_ptr != nullptr) {
+			const int64_t tier = static_cast<int64_t>(v_num(ro, keys.sim_tier, 0.0));
+			if (tier >= 0 && tier < tier_count) {
+				divisor = divisor_ptr[tier];
+			}
+		}
+		if (divisor > 1 && step_index % divisor != 0) {
+			gated++;
+			continue;
+		}
+
+		const Variant *kind_value = v_field(ro, keys.kind);
+		if (kind_value == nullptr) {
+			// A unit without a kind cannot be classified; defer it whole to
+			// GDScript instead of guessing (the interpreter would error there,
+			// which is the correct visibility for a data bug).
+			full_ids.push_back(static_cast<int32_t>(id));
+			full_udts.push_back(dt * static_cast<double>(divisor));
+			continue;
+		}
+		if (*kind_value == plane_kind) {
+			flight_ids.push_back(static_cast<int32_t>(id));
+			continue;
+		}
+
+		unit.set(keys.moved, false);
+
+		// Unconditional write mirrors `u.defend_pause = defense`: the first
+		// pass INSERTS the key for every unit, and downstream readers rely on
+		// the key existing.
+		double defense = v_num(ro, keys.defend_pause, 0.0);
+		const double udt = dt * static_cast<double>(divisor);
+		defense = MAX(0.0, defense - udt);
+		unit.set(keys.defend_pause, defense);
+
+		const int64_t waypoint = static_cast<int64_t>(v_num(ro, keys.waypoint, 0.0));
+		PackedVector3Array path;
+		const Variant *path_value = v_field(ro, keys.path);
+		if (path_value != nullptr && path_value->get_type() == Variant::PACKED_VECTOR3_ARRAY) {
+			path = *path_value;
+		}
+		const int64_t path_size = path.size();
+
+		if (waypoint >= path_size) {
+			bool detailed = v_truthy(ro, keys.detailed_ready);
+			if (detailed) {
+				const Node3D *model = node_of(ro, keys.model);
+				detailed = model != nullptr && model->is_visible();
+			}
+			bool queue_empty = true;
+			Array queue_array;
+			const Variant *queue_value = v_field(ro, keys.queue);
+			if (queue_value != nullptr && queue_value->get_type() == Variant::ARRAY) {
+				queue_array = *queue_value;
+				queue_empty = queue_array.is_empty();
+			}
+			if (queue_empty) {
+				if (!detailed) {
+					// Early-continue arrival branch.
+					write_arrival_states(unit, keys, arrived_states, arrived_state, retreat_state);
+					continue;
+				}
+				// Detailed unit: falls through to the guard expression (which
+				// fails on waypoint >= path_size) and the post steps. Deferred.
+			} else if (!ro.has(keys.pending_route)) {
+				// Queued order: the pop mutates an Array and requests a route,
+				// both of which stay in GDScript.
+				queue_ids.push_back(static_cast<int32_t>(id));
+				continue;
+			}
+			// (queue empty && detailed) or (queue busy && route pending):
+			// both land on the post steps in the reference loop.
+			full_ids.push_back(static_cast<int32_t>(id));
+			full_udts.push_back(udt);
+			continue;
+		}
+
+		const bool infantry = infantry_kinds.has(*kind_value);
+		const bool lite = lod_active && divisor > 1 && !v_truthy(ro, keys.hold) &&
+				defense <= 0.0 && v_truthy(ro, keys.march) && !v_truthy(ro, keys.bombard);
+		if (!lite) {
+			full_ids.push_back(static_cast<int32_t>(id));
+			full_udts.push_back(udt);
+			continue;
+		}
+
+		// ---- lite integration (straight line; separation / cover / multi-point
+		// ground fitting are deliberately skipped for non-full tiers, as before).
+		const Node3D *node = node_of(ro, keys.node);
+		if (node == nullptr) {
+			full_ids.push_back(static_cast<int32_t>(id));
+			full_udts.push_back(udt);
+			continue;
+		}
+		const Vector3 p = node->get_position();
+		Vector3 diff = path[static_cast<int>(waypoint)] - p;
+		diff.y = 0;
+		// Vector3 maths in 32-bit real_t, widened to double for the scalar
+		// comparisons -- the same mixed width the GDScript version produces.
+		const double distance = diff.length();
+		if (distance < 3.0) {
+			unit.set(keys.waypoint, waypoint + 1);
+			// The reference loop falls through to the post steps here: the
+			// arrival-state check plus the tank turret nudge. States are cheap
+			// enough to do here; the nudge needs GDScript node access.
+			if (waypoint + 1 >= path_size) {
+				write_arrival_states(unit, keys, arrived_states, arrived_state, retreat_state);
+			}
+			if (tank_kinds.has(*kind_value)) {
+				lite_stop_ids.push_back(static_cast<int32_t>(id));
+				lite_stop_udts.push_back(udt);
+			}
+			continue;
+		}
+		const Vector3 heading = diff / static_cast<real_t>(distance);
+		const Variant *speed_value = speed_by_kind.has(*kind_value) ? &speed_by_kind[*kind_value] : nullptr;
+		double speed = speed_value != nullptr ? static_cast<double>(*speed_value) : 0.0;
+		speed *= v_num(ro, keys.formation_pace, 1.0);
+		double travel = speed * (1.0 - v_num(ro, keys.suppression, 0.0) * 0.45) * udt;
+		travel = MIN(travel, MIN(distance, 16.0));
+		const Vector3 next = p + heading * static_cast<real_t>(travel);
+		const double travel_flat = static_cast<double>(Vector2(p.x - next.x, p.z - next.z).length());
+		if (travel_flat < 0.01) {
+			// The reference loop `continue`s here, skipping the post steps.
+			continue;
+		}
+		if (!infantry) {
+			const double fuel = MAX(0.0, v_num(ro, keys.fuel, 100.0) - travel_flat * 0.0005);
+			unit.set(keys.fuel, fuel);
+		}
+		unit.set(keys.heading, heading);
+		unit.set(keys.moved, true);
+		lite_ids.push_back(static_cast<int32_t>(id));
+		lite_xz.push_back(next.x);
+		lite_xz.push_back(next.z);
+		lite_h.push_back(heading.x);
+		lite_h.push_back(heading.z);
+		lite_udts.push_back(udt);
+		lite_inf.push_back(infantry ? 1 : 0);
+		lite_tank.push_back(tank_kinds.has(*kind_value) ? 1 : 0);
+	}
+
+	Dictionary result;
+	result["flight"] = flight_ids;
+	result["queue"] = queue_ids;
+	result["full"] = full_ids;
+	result["full_udt"] = full_udts;
+	result["lite"] = lite_ids;
+	result["lite_xz"] = lite_xz;
+	result["lite_h"] = lite_h;
+	result["lite_udt"] = lite_udts;
+	result["lite_inf"] = lite_inf;
+	result["lite_tank"] = lite_tank;
+	result["lite_stop"] = lite_stop_ids;
+	result["lite_stop_udt"] = lite_stop_udts;
+	result["gated"] = gated;
+	result["scanned"] = scanned;
 	return result;
 }
