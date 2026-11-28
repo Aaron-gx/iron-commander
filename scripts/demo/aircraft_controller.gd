@@ -49,3 +49,40 @@ static func autopilot(battle: Node3D,u: Dictionary,dt: float) -> void:
   var clearance: float=battle.surface_height(ahead.x,ahead.z)+160-u.node.position.y
   desired_pitch=maxf(desired_pitch,clampf(atan2(clearance,distance),-0.25,0.5))
  step(battle,u,dt,atan2(-diff.x,-diff.z),desired_pitch,0)
+
+
+## 直升机运动学（断箭式可操控空中单位）：悬停可控、贴地巡航（离地 140）、
+## 燃料消耗与自动返场。与固定翼不同：无失速无坠机（可急停急转），
+## 路径由 route() 直线给出；燃料见底自动返机场整备，断油只剩爬行速度。
+static func helicopter(battle: Node3D,u: Dictionary,dt: float) -> void:
+ u.moved=false
+ var node: Node3D=u.node
+ u.fuel=maxf(0.0,float(u.get("fuel",100.0))-dt*0.9)
+ if u.waypoint<u.path.size():
+  var dest: Vector3=u.path[u.waypoint]
+  var flat:=Vector2(dest.x-node.position.x,dest.z-node.position.z)
+  if flat.length()<90.0:
+   u.waypoint+=1
+  else:
+   var speed:=float(battle.SPECS["helicopter"].speed)*(0.3 if u.fuel<=0.0 else 1.0)
+   var dir:=Vector3(flat.normalized().x,0.0,flat.normalized().y)
+   node.position+=dir*speed*dt
+   u.heading=dir
+   node.rotation.y=atan2(-dir.x,-dir.z)+PI*0.5
+   u.moved=true
+ # 贴地巡航高度
+ node.position.y=battle.surface_height(node.position.x,node.position.z)+140.0
+ # 主旋翼常转
+ var rotor: Node3D=node.get_node_or_null("Rotor")
+ if rotor!=null: rotor.rotate_y(dt*20.0)
+ # 燃料告警 → 自动返场（一次性触发，落地加满后解除）
+ if u.fuel<=15.0 and not u.get("heli_rtb",false):
+  u.heli_rtb=true
+  u.path=PackedVector3Array([battle.airfield(u.allied)])
+  u.waypoint=0
+  u.state="燃料告警 · 返场整备"
+ if u.waypoint>=u.path.size() and battle._flat_distance(node.position,battle.airfield(u.allied))<300.0:
+  if u.fuel<100.0:
+   u.fuel=minf(100.0,u.fuel+dt*6.0)
+   if str(u.state).contains("返场") or u.state=="已到达": u.state="地面整备"
+  if u.fuel>=60.0: u.heli_rtb=false

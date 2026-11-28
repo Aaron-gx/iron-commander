@@ -9,6 +9,11 @@ const LEFT_MARGIN := 88.0
 const MENU_TOP := 250.0
 const MENU_ITEM_H := 70.0
 const MENU_WIDTH := 500.0
+const MENU_ITEM_MIN_H := 46.0
+const MENU_TOP_MIN := 196.0     # 标题区（含箴言口号）底部约在 y=190，菜单不得高过这里
+const QUOTE_H := 84.0           # 左下三行箴言的高度
+const QUOTE_GAP := 24.0         # 菜单与箴言的间距
+const FOOTER_RESERVE := 56.0    # 底部留给版本标识的安全区
 
 const COL_TEXT := Color(0.968, 0.960, 0.945)
 const COL_TEXT_SUB := Color(0.760, 0.745, 0.715, 0.86)
@@ -47,8 +52,12 @@ var _settings_dialog: SettingsDialog
 var _help_dialog: HelpDialog
 var _save_dialog: SaveLoadDialog
 
-var _menu_items: Array = []      # [{button, chevron, sub}] 用于选中态切换
+var _menu_items: Array = []      # [{button, icon, title, chevron, sub}] 用于选中态切换与重排
 var _selected := 0
+var _menu_dock: Control
+var _seps: Array = []
+var _quote_box: Control
+var _item_h := MENU_ITEM_H
 
 
 func _ready() -> void:
@@ -66,7 +75,87 @@ func _ready() -> void:
 	_build_custom_panel()
 	_build_hq_dialog()
 	_set_selected(0)
+	_relayout()
+	resized.connect(_relayout)
 	_prewarm_battlefield()
+
+
+## 左列（标题 → 菜单 → 箴言）按窗口实际高度自适应排布。
+## 旧版把 MENU_TOP=250、70px 行高和箴言的贴底位置全写死：11 项菜单需要
+## 250+11×70=1020px，再算上箴言至少要 ~1110px，比 1080p 还高——所以窗口只要
+## 不到 1080 高（甚至 1080 无边框时），"设置/退出游戏"就会压到箴言文字上。
+## 现在的取舍顺序：行高在 46–70px 内均分并保留箴言 → 放不下先隐藏箴言
+## （它是装饰性文案，菜单才是主导航）→ 极矮窗口连 46px 都放不下时才压缩行高，
+## 任何窗口尺寸下菜单本身都不越界、不与箴言重叠。
+func _relayout() -> void:
+	# 本控件是 FULL_RECT 锚定，size 即逻辑视口高度（canvas_items 拉伸下的基准坐标）。
+	var vh := maxf(size.y, 480.0)
+	var n := _menu_items.size()
+
+	# 1) 菜单顶部：默认 250，窗口变矮先向上长（标题区底部约 190）。
+	var top := clampf(vh * 0.23, MENU_TOP_MIN, MENU_TOP)
+	# 2) 第一选择：箴言贴底保留，菜单行高在剩余空间里均分（46–70px）。
+	var quote_bottom := vh - 12.0
+	var item_h := clampf((quote_bottom - QUOTE_GAP - QUOTE_H - top) / float(n),
+			MENU_ITEM_MIN_H, MENU_ITEM_H)
+	var menu_bottom := top + item_h * n
+	var quote_top := menu_bottom + QUOTE_GAP
+	var show_quote := quote_top + QUOTE_H <= quote_bottom
+	if not show_quote:
+		# 3) 第二选择：隐藏箴言，行高下限仍是 46。
+		item_h = clampf((vh - FOOTER_RESERVE - top) / float(n), MENU_ITEM_MIN_H, MENU_ITEM_H)
+		menu_bottom = top + item_h * n
+		quote_top = menu_bottom + QUOTE_GAP
+		if menu_bottom > vh - FOOTER_RESERVE:
+			# 4) 第三选择：极矮窗口连 46px 都放不下——均分可用高度，保菜单完整。
+			item_h = (vh - FOOTER_RESERVE - top) / float(n)
+			menu_bottom = top + item_h * n
+
+	_menu_dock.offset_top = top
+	_menu_dock.custom_minimum_size = Vector2(MENU_WIDTH, item_h * n)
+	# 5) 行内排版随行高分档（按中文字号实测行高：25px≈30、14px≈17）：
+	#    ≥58 全尺寸两行（原 70px 版式）；44–58 缩字号两行；<44 只留主标题单行。
+	var title_fs := 25
+	var sub_fs := 14
+	var title_dy := -22.0
+	var sub_dy := 10.0
+	var compact := item_h < 44.0
+	if not compact and item_h < 58.0:
+		title_fs = 21
+		sub_fs = 12
+		title_dy = -20.0
+		sub_dy = 5.0
+	elif compact:
+		title_fs = 22
+		title_dy = -13.0
+	var icon_px := clampi(int(item_h) - 12, 24, 42)
+	for i in n:
+		var it: Dictionary = _menu_items[i]
+		var btn: Button = it["button"]
+		btn.position = Vector2(0, i * item_h)
+		btn.size = Vector2(MENU_WIDTH, item_h)
+		var icon: Control = it["icon"]
+		icon.custom_minimum_size = Vector2(icon_px, icon_px)
+		icon.size = Vector2(icon_px, icon_px)
+		icon.position = Vector2(20, (item_h - icon_px) * 0.5)
+		var title: Label = it["title"]
+		title.add_theme_font_size_override("font_size", title_fs)
+		title.position = Vector2(82, item_h * 0.5 + title_dy)
+		var sub: Label = it["sub"]
+		if sub != null:
+			sub.visible = not compact
+			if not compact:
+				sub.add_theme_font_size_override("font_size", sub_fs)
+				sub.position = Vector2(82, item_h * 0.5 + sub_dy)
+		it["chevron"].position = Vector2(MENU_WIDTH - 44, item_h * 0.5 - 13)
+	for j in _seps.size():
+		var sep: ColorRect = _seps[j]
+		sep.position = Vector2(0, (j + 1) * item_h - 1)
+	_item_h = item_h
+
+	_quote_box.position = Vector2(LEFT_MARGIN, quote_top)
+	_quote_box.size = Vector2(MENU_WIDTH, QUOTE_H)
+	_quote_box.visible = show_quote
 
 
 ## 在玩家还停留在主菜单的"空闲期"后台预热大战场 **资源**（线程加载，不阻塞主菜单）。
@@ -187,6 +276,7 @@ func _build_title() -> void:
 func _menu_entries() -> Array:
 	return [
 		["mi_skirmish.png", "开始游戏", "河谷攻坚战", _goto_bridgehead_demo],
+		["mi_skirmish.png", "遭遇战", "断箭式：组卡出击，部署点购兵，抢占据点", func(): GameManager.goto_army_builder()],
 		["mi_campaign.png", "战役模式", "从一名基层指挥官，走向更大的战场", _goto_campaign],
 		["mi_skirmish.png", "独立战斗", "自选兵力，快速开战", func(): _custom_panel.show()],
 		["mi_skirmish.png", "多人模式", "合作 / 对抗 / 观战 / 天梯", _goto_multiplayer],
@@ -205,6 +295,7 @@ func _build_menu() -> void:
 	dock.offset_top = MENU_TOP
 	dock.custom_minimum_size = Vector2(MENU_WIDTH, MENU_ITEM_H * _menu_entries().size())
 	add_child(dock)
+	_menu_dock = dock
 
 	var entries := _menu_entries()
 	for i in entries.size():
@@ -251,15 +342,17 @@ func _build_menu() -> void:
 		btn.add_child(chevron)
 
 		# 分隔细线（最后一项之后不加）
+		var sep: ColorRect = null
 		if i < entries.size() - 1:
-			var sep := ColorRect.new()
+			sep = ColorRect.new()
 			sep.color = Color(0.90, 0.88, 0.84, 0.10)
 			sep.position = Vector2(0, y + MENU_ITEM_H - 1)
 			sep.size = Vector2(MENU_WIDTH, 1)
 			sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			dock.add_child(sep)
+			_seps.append(sep)
 
-		_menu_items.append({"button": btn, "chevron": chevron, "sub": sub})
+		_menu_items.append({"button": btn, "icon": icon, "title": title, "chevron": chevron, "sub": sub})
 
 
 func _item_sb(selected: bool, hover := false) -> StyleBoxFlat:
@@ -447,13 +540,16 @@ func _build_right_motto() -> void:
 # ==================== 左下：指挥箴言 ====================
 
 func _build_bottom_quote() -> void:
+	# 外层用普通 Control（位置由 _relayout 计算），内层 HBox 铺满它，
+	# 这样箴言可以跟随菜单底部走，而不是钉死在窗口底边。
+	_quote_box = Control.new()
+	_quote_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_quote_box)
+
 	var box := HBoxContainer.new()
-	box.set_anchors_preset(PRESET_BOTTOM_LEFT)
-	box.offset_left = LEFT_MARGIN
-	box.offset_bottom = -92
-	box.offset_top = -176
+	box.set_anchors_preset(PRESET_FULL_RECT)
 	box.add_theme_constant_override("separation", 14)
-	add_child(box)
+	_quote_box.add_child(box)
 
 	var bar := ColorRect.new()
 	bar.color = Color(0.90, 0.86, 0.76, 0.55)

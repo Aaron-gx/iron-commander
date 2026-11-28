@@ -32,6 +32,8 @@ func _kind_radius_map() -> Dictionary:
 	for kind in battle.SPECS.keys():
 		_kind_radius[kind] = 9.0 if kind in battle.Models.INFANTRY else 24.0
 	_kind_radius["attack_plane"] = -1.0
+	# 直升机在空中：地面分离力不该推它，它也不该挤地面队形（索敌走另一套索引，不受影响）。
+	_kind_radius["helicopter"] = -1.0
 	return _kind_radius
 
 

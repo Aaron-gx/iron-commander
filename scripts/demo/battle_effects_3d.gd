@@ -130,6 +130,15 @@ func impact(kind: String,p: Vector3) -> void:
   _puff(p+Vector3(randf_range(-7,7),randf_range(2,9),randf_range(-7,7)),Vector3(randf_range(-12,12),randf_range(18,40),randf_range(-12,12)),Color(0.23,0.24,0.22,0.4),4*strength,2.5)
   _puff(p,Vector3(randf_range(-45,45),randf_range(30,65),randf_range(-45,45)),Color(0.38,0.32,0.23),1.1,1.0,false,Vector3(0,-65,0),0)
 
+## 烟幕视觉：几团大而慢散的灰白 billboard。逻辑遮蔽（视线切断）在 battle.smoke_screens，
+## 这里只负责看得见的那一半；battle 侧每 4 秒补发一次撑满整段遮蔽时长。
+func smoke_screen(p: Vector3,radius: float) -> void:
+ for i in 6:
+  var angle:=randf()*TAU
+  var off:=Vector3(cos(angle)*radius*0.4,randf_range(4,26),sin(angle)*radius*0.4)
+  _puff(p+off,Vector3(randf_range(-6,6),randf_range(2,8),randf_range(-6,6)),Color(0.82,0.82,0.80,0.75),radius*0.11,3.6,false,Vector3.ZERO,1.4)
+
+
 func collapse(b: Dictionary) -> void:
  b.collapsing=true
  collapses.append({"building":b,"age":0.0})

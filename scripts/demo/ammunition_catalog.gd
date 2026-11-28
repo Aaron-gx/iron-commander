@@ -16,6 +16,7 @@ const TYPES={
  "spg":{"name":"自行火炮榴弹","diameter":2.3,"length":10.0,"damage":120.0,"penetration":2,"blast":75.0,"speed":560.0,"shape":"shell"},
  "mlrs":{"name":"火箭炮火箭弹","diameter":1.8,"length":17.0,"damage":100.0,"penetration":2,"blast":80.0,"speed":620.0,"shape":"rocket"},
  "aa":{"name":"防空机关炮弹","diameter":0.45,"length":3.3,"damage":28.0,"penetration":1,"blast":6.0,"speed":1700.0,"shape":"tracer"},
+ "helicopter":{"name":"航空火箭弹","diameter":1.4,"length":9.2,"damage":85.0,"penetration":3,"blast":18.0,"speed":700.0,"shape":"rocket"},
  "fighter":{"name":"空空导弹","diameter":1.4,"length":18.0,"damage":160.0,"penetration":3,"blast":35.0,"speed":900.0,"shape":"missile"},
  "attack_plane":{"name":"航空机炮弹","diameter":0.5,"length":3.7,"damage":35.0,"penetration":2,"blast":7.0,"speed":1800.0,"shape":"tracer"},
  "bomber":{"name":"航空炸弹","diameter":3.4,"length":15.0,"damage":240.0,"penetration":3,"blast":110.0,"speed":320.0,"shape":"bomb"}
@@ -29,11 +30,24 @@ static func key_for(kind: String) -> String:
 static func spec(kind: String) -> Dictionary:
  return TYPES.get(key_for(kind),TYPES.rifle)
 static func armor_factor(kind: String,target_kind: String,splash:=false) -> float:
+ # 对空交战规则（断箭式）：空中目标只有防空炮与航空火力打得着，
+ # 步枪/机枪/坦克炮够不着天上的东西 —— 防空单位因此有了不可替代的岗位。
+ if is_air(target_kind):
+  var air_key := key_for(kind)
+  return 1.0 if air_key in ["aa","fighter","attack_plane","helicopter","bomber"] else 0.0
  if target_kind in ["apc","recon","spg","mlrs","aa"]: return 0.0 if int(spec(kind).penetration)<1 else 0.5 if splash else 1.0
  if not target_kind in ["tank","light_tank","heavy_tank"]: return 1.0
  var penetration: int=spec(kind).penetration
  if penetration<3: return 0.0
  return 0.15 if splash else 1.0
+
+
+## 空域单位（固定翼/直升机）：命中判定按这个口径过滤对空交战资格。
+const AIR_KINDS := ["attack_plane","helicopter"]
+
+
+static func is_air(kind: String) -> bool:
+ return kind in AIR_KINDS
 static func create(kind: String) -> Node3D:
  kind=key_for(kind)
  if cache.has(kind): return cache[kind].instantiate()

@@ -1,0 +1,40 @@
+{
+  "deck_limit": 5000,
+  "categories": {
+    "INF": {"name": "步兵", "cap": 18},
+    "REC": {"name": "侦察", "cap": 6},
+    "TK":  {"name": "坦克", "cap": 6},
+    "IFV": {"name": "装甲", "cap": 6},
+    "ART": {"name": "炮兵", "cap": 6},
+    "AA":  {"name": "防空", "cap": 4},
+    "LOG": {"name": "后勤", "cap": 8},
+    "HEL": {"name": "直升机", "cap": 4},
+    "AIR": {"name": "固定翼", "cap": 4}
+  },  "units": {
+    "rifle":       {"name": "步兵",     "category": "INF", "cost": 15,  "availability": 18},
+    "assault":     {"name": "突击",     "category": "INF", "cost": 20,  "availability": 12},
+    "mg":          {"name": "机枪",     "category": "INF", "cost": 25,  "availability": 12},
+    "mortar":      {"name": "迫击炮",   "category": "INF", "cost": 40,  "availability": 8},
+    "antitank":    {"name": "反坦克兵", "category": "INF", "cost": 45,  "availability": 8},
+    "engineer":    {"name": "工兵",     "category": "INF", "cost": 25,  "availability": 8},
+    "radio":       {"name": "通信兵",   "category": "INF", "cost": 20,  "availability": 6},
+    "sniper":      {"name": "狙击手",   "category": "REC", "cost": 30,  "availability": 6},
+    "recon":       {"name": "侦察车",   "category": "REC", "cost": 70,  "availability": 6},
+    "light_tank":  {"name": "轻型坦克", "category": "TK",  "cost": 120, "availability": 6},
+    "heavy_tank":  {"name": "重型坦克", "category": "TK",  "cost": 200, "availability": 4},
+    "tank":        {"name": "装甲",     "category": "IFV", "cost": 140, "availability": 6},
+    "apc":         {"name": "装甲输送车", "category": "IFV", "cost": 90, "availability": 6},
+    "mortar_gun":  {"name": "迫击炮组", "category": "ART", "cost": 60,  "availability": 6},
+    "howitzer":    {"name": "牵引榴弹炮", "category": "ART", "cost": 130, "availability": 4},
+    "spg":         {"name": "自行火炮", "category": "ART", "cost": 160, "availability": 4},
+    "mlrs":        {"name": "火箭炮",   "category": "ART", "cost": 180, "availability": 3},
+    "aa":          {"name": "防空炮",   "category": "AA",  "cost": 110, "availability": 4},
+    "medic":       {"name": "医疗兵",   "category": "LOG", "cost": 25,  "availability": 6},
+    "supply":      {"name": "补给车",   "category": "LOG", "cost": 40,  "availability": 6},
+    "command":     {"name": "指挥车",   "category": "LOG", "cost": 60,  "availability": 4},
+    "repair":      {"name": "维修车",   "category": "LOG", "cost": 55,  "availability": 4},
+    "fuel":        {"name": "油罐车",   "category": "LOG", "cost": 45,  "availability": 4},
+    "helicopter": {"name": "武装直升机", "category": "HEL", "cost": 240, "availability": 3},
+    "attack_plane": {"name": "攻击机",  "category": "AIR", "cost": 320, "availability": 2}
+  }
+}

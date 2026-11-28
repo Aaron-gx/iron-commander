@@ -11,7 +11,8 @@ const DATA = {
  "recon":[100,400,6.0,700,6], "aa":[80,480,8.0,600,10],
  "mortar":[1,24,4.0,600,1], "mortar_gun":[1,36,4.5,600,1],
  "howitzer":[1,30,9.0,600,1], "spg":[1,40,7.5,600,1],
- "mlrs":[12,24,35.0,120,12], "attack_plane":[120,360,12.0,900,12]
+ "mlrs":[12,24,35.0,120,12], "attack_plane":[120,360,12.0,900,12],
+ "helicopter":[24,144,4.5,240,6]
 }
 
 static func profile(kind: String) -> Dictionary:

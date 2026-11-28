@@ -14,13 +14,22 @@ func _ready() -> void:
 	var start: Button = menu.find_child("StartGame", true, false)
 	check(start != null and start.is_visible_in_tree(), "start game entry visible")
 	check(menu._menu_entries()[0][1] == "开始游戏", "start game is first entry")
-	check(menu._menu_items.size() == 9, "all eight previous entries retained")
-	for dimensions in [Vector2i(1280,720), Vector2i(1920,1080)]:
+	check(menu._menu_items.size() == menu._menu_entries().size(), "all menu entries built")
+	# 自适应排布的核心不变量：任意窗口高度下，菜单不与左下箴言重叠。
+	# 旧版 250+11×70=1020 的定高布局在矮窗口里让"设置/退出游戏"压住箴言文字。
+	for dimensions in [Vector2i(1280,720), Vector2i(1920,1080), Vector2i(1600,900)]:
 		get_window().size = dimensions
 		await get_tree().create_timer(0.3).timeout
+		var last_bottom := 0.0
 		for item in menu._menu_items:
 			var rect: Rect2 = item.button.get_global_rect()
-			check(menu.get_global_rect().encloses(rect) and rect.end.y < menu.size.y-176, "menu fits above bottom quote " + str(dimensions))
+			check(menu.get_global_rect().encloses(rect), "menu fits in viewport " + str(dimensions))
+			last_bottom = maxf(last_bottom, rect.end.y)
+		var quote: Control = menu.get("_quote_box")
+		if quote.visible:
+			check(last_bottom <= quote.position.y + 1.0, "menu ends above quote " + str(dimensions))
+		else:
+			check(last_bottom <= menu.size.y - 8.0, "quote hidden, menu above footer " + str(dimensions))
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("res://build/shots/menu_start_%d.png" % dimensions.y)
 	get_window().size = Vector2i(1280,720)

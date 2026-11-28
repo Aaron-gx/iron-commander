@@ -4,6 +4,7 @@ extends Node
 const RankSystem := preload("res://scripts/data/rank_system.gd")
 const Commander := preload("res://scripts/data/commander.gd")
 const SaveSystem := preload("res://scripts/core/save_system.gd")
+const Deck := preload("res://scripts/data/deck.gd")
 
 const SAVE_PATH := "user://commander.json"
 const RANK_NAMES := ["排长", "连长", "营长", "团长", "旅长", "师长", "军长"]
@@ -58,6 +59,11 @@ var sandbox_state := {}
 var pending_battle := {}
 ## 战役发起的手动战斗结果（battle_scene 写入，campaign 读取后清空）
 var pending_campaign_battle := {}
+## 断箭式遭遇战（3D 大战场栈）：组卡器写入，regiment_battle 消费后清空。
+## schema：{deck: {name, cards:{kind:count}}, difficulty: "简单"|"标准"|"困难"}
+var pending_skirmish := {}
+## 玩家卡组列表（Deck.to_dict() 的数组）。空则视为新玩家，读档后补默认卡组。
+var decks: Array = []
 
 
 func _ready() -> void:
@@ -193,6 +199,33 @@ func goto_random_battle() -> void:
 	get_tree().change_scene_to_file("res://scenes/menu/random_battle_gen.tscn")
 
 
+# ==================== 断箭式遭遇战（3D 大战场） ====================
+
+## 保证至少有一套可用卡组：新玩家/旧档升级时补默认卡组（只补一次，落盘）。
+func ensure_default_deck() -> void:
+	if not decks.is_empty():
+		return
+	decks.append(Deck.default_deck().to_dict())
+	save_game()
+
+
+## 当前军衔解锁的单位 kind 列表（卡组解锁门控用）。
+func unlocked_unit_kinds() -> Array:
+	return RankSystem.get_unlocked_units(rank)
+
+
+## 组卡器入口。
+func goto_army_builder() -> void:
+	ensure_default_deck()
+	get_tree().change_scene_to_file("res://scenes/menu/army_builder.tscn")
+
+
+## 遭遇战启动：deck 为 Deck.to_dict()；难度映射敌方镜像经济参数（见 regiment_battle）。
+func start_skirmish(deck: Dictionary, difficulty := "标准") -> void:
+	pending_skirmish = {"deck": deck.duplicate(true), "difficulty": difficulty}
+	get_tree().change_scene_to_file("res://scenes/demo/grand_battlefield_3d.tscn")
+
+
 # ==================== 存档与多槽位管理 ====================
 
 func collect_save_data() -> Dictionary:
@@ -200,6 +233,7 @@ func collect_save_data() -> Dictionary:
 	data["completed_missions"] = completed_missions.duplicate()
 	data["campaign_state"] = campaign_state.duplicate(true)
 	data["sandbox_state"] = sandbox_state.duplicate(true)
+	data["decks"] = decks.duplicate(true)
 	return data
 
 
@@ -210,6 +244,8 @@ func apply_save_data(data: Dictionary) -> void:
 	completed_missions = Array(data.get("completed_missions", [])).duplicate()
 	campaign_state = Dictionary(data.get("campaign_state", {})).duplicate(true)
 	sandbox_state = Dictionary(data.get("sandbox_state", {})).duplicate(true)
+	# 旧档无 decks 字段 → 空列表 → 主菜单首次进入时补默认卡组（见 ensure_default_deck）。
+	decks = Array(data.get("decks", [])).duplicate(true)
 
 
 func save_game() -> void:

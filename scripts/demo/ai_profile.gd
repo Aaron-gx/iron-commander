@@ -57,6 +57,14 @@ const LIMITS := {
 	"feint_scale": Vector2(0.0, 0.50),        # 佯动兵力占非主攻团的比例（0 = 无佯动，旧行为）
 	"retreat_terrain": Vector2(0.0, 1.0),     # 退却落点过地形评分的权重（0 = 直线回家，旧行为）
 	"intel_adapt": Vector2(0.0, 1.0),         # 侦察强度随态势自适应的幅度（0 = 静态，旧行为）
+	# ── 部署点经济旋钮（断箭式经济，Phase 1）──────────────────────
+	# 敌方镜像经济只用这五个参数。PvE 难度分档 = 调档文件里这几个值，
+	# 不再依赖对称自对弈评分（AI_TRAINING_REPORT 的结论是那个评分被座位支配）。
+	"eco_initial": Vector2(300.0, 3000.0),    # 开局部署点（玩家侧默认 1200）
+	"eco_base_rate": Vector2(2.0, 20.0),      # 基础收入（点/秒）
+	"eco_sector_rate": Vector2(0.0, 6.0),     # 每占区追加收入（点/秒）
+	"eco_buy_period": Vector2(5.0, 40.0),     # 购兵决策节流周期（秒）
+	"eco_buy_threshold": Vector2(1.0, 3.0),   # 攒到「单价 × 门槛」才出手
 }
 
 ## 默认值 = sector_command_ai.gd 改造前的硬编码常量。改动这里等于改动「不训练时的基线」，
@@ -101,6 +109,13 @@ const DEFAULTS := {
 	"feint_scale": 0.0,
 	"retreat_terrain": 0.0,
 	"intel_adapt": 0.0,
+	# 部署点经济默认值 = 与玩家侧 deployment_economy.gd 的出厂参数一致，
+	# 保证「没调过档」时敌我经济同规，难度差异全部来自显式的档文件。
+	"eco_initial": 1200.0,
+	"eco_base_rate": 8.0,
+	"eco_sector_rate": 1.5,
+	"eco_buy_period": 15.0,
+	"eco_buy_threshold": 1.6,
 }
 
 ## 训练产物默认落点。开发/无头训练下 res:// 可写；导出后不可写，届时回退到 user://。

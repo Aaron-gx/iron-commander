@@ -28,6 +28,9 @@ func _ready() -> void:
 	# 验收必须与可变的训练产物解耦：固定跑出厂默认档案。
 
 	b.use_trained_profiles = false
+	# 经济购兵与训练产物同理：旧验收只测指挥 AI 机制，敌方增援会让
+	# 条令切换/耗时断言随经济节奏漂移（断箭式经济 Phase 1 引入）。
+	b.ai_economy_buys = false
 	add_child(b)
 	b.set_process(false)
 	await get_tree().process_frame

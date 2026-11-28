@@ -55,6 +55,10 @@ var more_panel: PanelContainer
 # 指挥面板底部的"偶尔查一次"区域（战区选择、征调、资源）。
 var posture_extras: VBoxContainer
 var sector_bar_holder: HBoxContainer
+# 基地征调菜单（遭遇战=卡组余量口径，refresh 里更新剩余份数与可用性）。
+# 底栏与指挥面板各挂一份，内容与状态同步。
+var _requisition_menus: Array[OptionButton]=[]
+var _requisition_kinds: Array=[]
 var report_panel: PanelContainer
 var report_text: RichTextLabel
 var report_title: Label
@@ -144,6 +148,9 @@ func _ready() -> void:
 	var commands:=HFlowContainer.new()
 	commands.add_theme_constant_override("h_separation",5)
 	box.add_child(commands)
+	# 遭遇战：购兵是最高频操作，直接放底栏第一位（断箭式的"补充部队"入口）。
+	if battle.skirmish:
+		_build_requisition(commands)
 	# 底栏只留高频命令。低频的（路线规划、编组、装备库、说明、重开、音量、支援菜单、
 	# 战术范围）全部进"更多命令"面板，需要时才占屏幕。
 	_button(commands,"本战区全军","Ctrl+A 只选择当前战区的我军（含车辆）",func():battle.select_company(-1))
@@ -218,15 +225,7 @@ func _ready() -> void:
 				camera.position=center+Vector3(0,700,800)
 				camera.look_at(center)
 			battle._refresh_selection())
-	var request:=OptionButton.new()
-	request.add_item("基地征调")
-	for kind in ["apc","tank","attack_plane","supply"]:
-		request.add_item(battle.SPECS[kind].name)
-		request.set_item_tooltip(request.item_count-1,str(battle.economy.COSTS[kind]))
-	request.item_selected.connect(func(index: int):
-		if index>0: battle.economy.requisition(["apc","tank","attack_plane","supply"][index-1])
-		request.select(0))
-	sector_bar.add_child(request)
+	_build_requisition(sector_bar)
 	# 作用域跟着战区按钮走：玩家得先看见"我现在能选到谁"，才不会把没选上当成 bug。
 	scope_label=Label.new()
 	scope_label.add_theme_font_size_override("font_size",16)
@@ -237,6 +236,30 @@ func _ready() -> void:
 	resource_status.autowrap_mode=TextServer.AUTOWRAP_OFF
 	posture_extras.add_child(resource_status)
 	_build_reports()
+
+
+## 征调/购兵菜单（遭遇战=卡组余量口径；剧本=旧四件套）。底栏与指挥面板各挂一份。
+## 买成后镜头跳到新兵落点 —— 别让玩家买了兵却不知道兵在哪。
+func _build_requisition(parent: Control) -> OptionButton:
+	var request:=OptionButton.new()
+	request.add_item("征调 / 购兵")
+	_requisition_kinds=battle.purchase_roster()
+	for kind in _requisition_kinds:
+		request.add_item(battle.SPECS[kind].name)
+		request.set_item_tooltip(request.item_count-1,"部署点 %d"%int(battle.purchase_cost(kind)))
+	request.item_selected.connect(func(index: int):
+		if index>0:
+			var kind: String=_requisition_kinds[index-1]
+			if battle.economy.requisition(kind):
+				var fresh: Dictionary=battle.squads[battle.squads.size()-1]
+				var camera:=get_viewport().get_camera_3d()
+				if camera!=null and fresh.node!=null:
+					camera.position=fresh.node.position+Vector3(0,700,800)
+					camera.look_at(fresh.node.position)
+		request.select(0))
+	_requisition_menus.append(request)
+	parent.add_child(request)
+	return request
 
 
 const DOCTRINE_KEYS := ["defend", "alert", "attack"]
@@ -799,14 +822,14 @@ func _update_tablet() -> void:
 	text+="步兵 %d    车辆 %d\n伤员 %d    损失 %d\n\n"%[allies.infantry,allies.vehicles,allies.wounded,allies.lost]
 	text+="[color=#ffb47f][b]敌军情报[/b][/color]\n实时目标 %d\n敌军总兵力 未知\n\n"%battle.visible_contacts.size()
 	text+="[b]无人机侦察[/b] %s\n"%("剩余 %.0f 秒"%maxf(0,battle.recon_until-battle.elapsed) if battle.recon_until>battle.elapsed else "待命")
-	text+="[b]支援点[/b] %.0f\n\n"%battle.support_points
+	text+="[b]部署点[/b] %.0f（收入 %.1f/秒）\n\n"%[battle.support_points,battle.deployment.income_rate()]
 	text+="[b]据点[/b]\n"
 	for point in battle.objectives: text+="%s %02d/30 秒 %s\n"%[point.name,point.progress,"已控制" if point.owner else "争夺中" if point.contested else "未控制"]
 	text+="\n[b]支援网络[/b]\n"
 	for key in ["uav","fighter","bomber","helicopter"]:
 		var spec: Dictionary=battle.SUPPORT[key]
 		var cooldown:=maxf(0,float(battle.support_cooldowns.get(key,0))-battle.elapsed)
-		text+="%s %d点 %s\n"%[spec.name,spec.cost,"就绪" if cooldown<=0 else "%.0f秒"%cooldown]
+		text+="%s %d点 %s\n"%[spec.name,int(battle.support_cost(key)),"就绪" if cooldown<=0 else "%.0f秒"%cooldown]
 	tablet_text.text=text
 
 
@@ -898,15 +921,23 @@ func refresh() -> void:
 		_team_buttons[i].modulate=Color("8cf4ba") if full and alive>0 else Color.WHITE
 		_team_buttons[i].text="%s  %d/%d"%[group.name,alive,group.members.size()]
 	status.text = "%02d:%02d  |  我军 %d  |  已侦获 %d · 敌总数未知" % [int(battle.elapsed)/60,int(battle.elapsed)%60,battle.allied_initial-battle.losses,battle.visible_contacts.size()]
-	credits.text="支援点 %.0f"%battle.support_points
+	credits.text="部署点 %.0f（%.1f/秒）"%[battle.support_points,battle.deployment.income_rate()]
+	# 遭遇战：征调菜单按卡组余量实时更新（买空的那种当场禁用）。
+	if not _requisition_menus.is_empty() and battle.skirmish:
+		for menu in _requisition_menus:
+			for i in mini(_requisition_kinds.size(), menu.item_count - 1):
+				var rk: String = _requisition_kinds[i]
+				var left := int(battle.skirmish_deck.get(rk, 0))
+				menu.set_item_text(i + 1, "%s ×%d" % [battle.SPECS[rk].name, left])
+				menu.set_item_disabled(i + 1, left <= 0)
 	possess_button.disabled=battle.selected.size()!=1
 	for i in battle.SUPPORT.size():
 		var key: String=battle.SUPPORT.keys()[i]
 		var spec: Dictionary=battle.SUPPORT[key]
 		var cooldown:=maxf(0,float(battle.support_cooldowns.get(key,0))-battle.elapsed)
-		support_menu.set_item_text(i+1,"%s · %d点 · %s"%[spec.name,spec.cost,"可用" if cooldown<=0 else "%.0f秒"%cooldown])
-		support_menu.set_item_disabled(i+1,battle.support_points<spec.cost or cooldown>0)
-	objective.text = "唯一胜利目标：连续控制指挥旗 %02d / 30 秒" % int(battle.capture_seconds)
+		support_menu.set_item_text(i+1,"%s · %d点 · %s"%[spec.name,int(battle.support_cost(key)),"可用" if cooldown<=0 else "%.0f秒"%cooldown])
+		support_menu.set_item_disabled(i+1,battle.support_points<battle.support_cost(key) or cooldown>0)
+	objective.text = ("胜利点 %d / %d · 敌军 %d" % [int(battle.victory_points), int(battle.VICTORY_THRESHOLD), int(battle.victory_points_foe)]) if battle.skirmish else "唯一胜利目标：连续控制指挥旗 %02d / 30 秒" % int(battle.capture_seconds)
 	var hp := 0.0
 	var max_hp := 0.0
 	var suppression := 0.0
@@ -942,7 +973,10 @@ func refresh() -> void:
 	orders.text = battle.notice+" · "+state_text
 	orders.tooltip_text=orders.text
 	if mission!=null:
-		mission.text=["建议① 兵种筛选组建炮兵群 → 无人机侦察 → 远程压制", "建议② 清除南桥守军 → 步兵占领30秒 → 建立休整点", "建议③ 南桥休整与补给 → 火力协同夺取指挥旗"][battle.mission_stage]+"\n支援点 %.0f · %s"%[battle.support_points,battle.notice]
+		if battle.skirmish:
+			mission.text="遭遇战 · 部署点 %.0f（%.1f/秒）｜买兵：指挥面板 → 基地征调｜胜利：占区产胜利点，先到 %d 胜"%[battle.support_points,battle.deployment.income_rate(),int(battle.VICTORY_THRESHOLD)]
+		else:
+			mission.text=["建议① 兵种筛选组建炮兵群 → 无人机侦察 → 远程压制", "建议② 清除南桥守军 → 步兵占领30秒 → 建立休整点", "建议③ 南桥休整与补给 → 火力协同夺取指挥旗"][battle.mission_stage]+"\n部署点 %.0f · %s"%[battle.support_points,battle.notice]
 	guard_button.text="警戒中 ✓" if holding>0 and holding==battle.selected.size() else "警戒"
 	guard_button.modulate=Color("8cf4ba") if holding>0 else Color.WHITE
 	mode_button.select(0 if battle.order_mode=="move" else 1)

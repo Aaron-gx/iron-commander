@@ -10,6 +10,8 @@ const BattleFX = preload("res://scripts/demo/battle_effects_3d.gd")
 const Overlay = preload("res://scripts/demo/regiment_overlay.gd")
 const Symmetric = preload("res://scripts/demo/symmetric_scenario.gd")
 const AiProfile = preload("res://scripts/demo/ai_profile.gd")
+const Deployment = preload("res://scripts/demo/deployment_economy.gd")
+const AirWing = preload("res://scripts/demo/air_wing.gd")
 const CELL := 40.0
 const HEADQUARTERS := Vector2(6000, 0)
 const SECTOR_NAMES := ["中部", "北部", "南部"]
@@ -36,6 +38,7 @@ const ROUTE_SNAP_NOTICE_METERS := 250.0
 const COMMAND_TAKEOVER_SECONDS := 20.0
 const SPECS := {
 	"attack_plane":{"name":"攻击机","hp":240.0,"speed":420.0,"range":1400.0,"reload":0.067,"damage":35.0},
+	"helicopter":{"name":"武装直升机","hp":260.0,"speed":150.0,"range":900.0,"reload":0.4,"damage":0.0},
 	"sniper": {"name":"狙击手","hp":100.0,"speed":58.0,"range":680.0,"reload":3.5,"damage":0.0},
 	"light_tank": {"name":"轻型坦克","hp":300.0,"speed":85.0,"range":520.0,"reload":3,"damage":0.0},
 	"heavy_tank": {"name":"重型坦克","hp":650.0,"speed":46.0,"range":660.0,"reload":4.5,"damage":0.0},
@@ -79,6 +82,8 @@ var _reported_losses:=0
 var _confirmed_kills:=0
 var _report_time:=0.0
 var tactics=preload("res://scripts/demo/tactical_formation.gd").new()
+## 固定翼出击机群（断箭式）：待命/出击/返航/整备状态机。我方攻击机一律登记。
+var air_wing=AirWing.new()
 var command_ai=preload("res://scripts/demo/sector_command_ai.gd").new()
 ## 敌方指挥 AI：与我方**同一个脚本、同一套逻辑**的另一个实例（side=false）。
 ## 这是「双方公平」的结构性保证 —— 敌人不再是一套独立的脚本化波次，而是同一套
@@ -110,13 +115,44 @@ var woods := {}
 var formation := 0
 var order_mode := "attack"
 var ui_modal:=false
-var support_points:=100.0
 var support_cooldowns: Dictionary={}
 var support_flights: Array[Dictionary]=[]
+## 烟幕（断箭式遮蔽）：垂直圆柱体切断视线，敌我对称 —— 自己躲进去也别想看清外面。
+## 由支援能力「烟雾掩护」布设，到期自动消散；视线缓存在布设/消散时显式失效。
+var smoke_screens: Array[Dictionary]=[]
 var support_target_mode:=""
 var recon_until:=0.0
 var recon_center:=Vector3.ZERO
 var field_works: Array[Dictionary]=[]
+## 部署点经济（断箭式单一军事货币）：我方 deployment / 敌方镜像 enemy_deployment。
+## support_points 保留为兼容视图 —— 旧代码与 HUD 都读它，真实余额在模块里。
+var deployment: Deployment = null
+var enemy_deployment: Deployment = null
+var _ai_buy_timer:=0.0
+## 敌方镜像经济是否真的购兵进场。默认开（正式玩法）；旧验收把它关掉 ——
+## 与 use_trained_profiles 同一解耦理由：验收测的是指挥 AI 的机制，
+## 敌方增援会改变战场态势与 AI 负载，让「条令切换」「AI 耗时」这类
+## 断言跟着经济节奏漂移，失败就说不清是代码坏了还是兵多了。
+var ai_economy_buys := true
+## 断箭式遭遇战模式：GameManager.pending_skirmish 消费而来。
+## 开启后跳过完整剧本大军（2532 单位镜像），改为「敌军紧凑守备 + 玩家卡组购兵」。
+var skirmish := false
+## 卡组余量：kind → 剩余可购份数。购兵时递减，归零后从购买菜单消失。
+var skirmish_deck: Dictionary = {}
+## 遭遇战难度对敌方经济的覆盖参数（_consume_pending_skirmish 写入）。
+var enemy_deployment_override: Dictionary = {}
+## 遭遇战胜负规则（断箭式）：占区产胜利点，先到阈值者胜；另有歼灭与战力枯竭判定。
+## 阈值 1000 点 ÷ 每占区 1 点/秒 —— 全占 9 区约 2 分钟收官，只占 3 区要 5 分钟以上，
+## 与「占领越多经济与分数双丰收」的断箭节奏一致。
+const VICTORY_THRESHOLD := 1000.0
+const VICTORY_RATE_PER_SECTOR := 1.0
+var victory_points := 0.0
+var victory_points_foe := 0.0
+var _skirmish_reported := false
+var support_points: float:
+	get: return deployment.points if deployment != null else 100.0
+	set(value):
+		if deployment != null: deployment.points = value
 var healing_total:=0.0
 var _spot_cache: Dictionary={}
 var _sight_cache: Dictionary={}
@@ -130,6 +166,14 @@ const LOGISTICS=["medic","supply","repair","fuel","command"]
 ## 字面量数组在每个单位、每一步都要新建一次（2500 单位 × 30 步/秒 = 每秒七万多次分配），
 ## 是移动与武器两个全量循环里最容易被忽略的固定开销。
 const TANK_KINDS := ["tank","light_tank","heavy_tank"]
+## 空域单位（固定翼/直升机）：直线航路、不吃地形遮挡、交通分离不进网格。
+## 注意 native/perf_kernels.cpp 里"flight 分类"硬编码了 attack_plane ——
+## 直升机由 helicopter_count 门控走脚本移动路径（见 _move_units），
+## 改 C++ 分类前不要把直升机交给原生内核。
+const AIR_DOMAIN := ["attack_plane","helicopter"]
+## 在场直升机数：原生移动内核不认识直升机，>0 时整趟移动回退脚本实现。
+## 卡组上限 3 架，回退代价可忽略；购入/阵亡时增减（_spawn_individual / _hit_unit）。
+var helicopter_count := 0
 const ARRIVED_STATES := ["移动","遇敌展开","推进并还击"]
 const TRENCH_KINDS := ["wire","hedgehog"]
 const FORT_KINDS := ["sandbags","trench","bunker"]
@@ -368,12 +412,17 @@ var _strategic_count := 0
 ## 整条流水线仍然完全同序，只是每一段之间多了一次让帧的机会。
 func _prepare_build() -> void:
 	tactics.battle=self
+	air_wing.battle=self
 	physical_cover=preload("res://scripts/demo/physical_cover.gd").new()
 	physical_cover.battle=self
 	add_child(physical_cover)
 	economy=preload("res://scripts/demo/sector_economy.gd").new()
 	economy.battle=self
 	add_child(economy)
+	# 玩家侧部署点经济用出厂参数；敌方镜像的参数走敌方档案（见下方 profile 接线后）。
+	deployment=Deployment.new()
+	# 断箭式遭遇战：消费组卡器留下的配置（只有 3D 栈读它；2.5D 战斗不碰）。
+	_consume_pending_skirmish()
 	command_ai.battle=self
 	# 敌方实例从一开始就配好阵营与支援开关：它是同一份逻辑的另一侧，不是另一份代码。
 	command_ai_enemy.battle=self
@@ -391,6 +440,14 @@ func _prepare_build() -> void:
 		command_ai.profile = AiProfile.load_or_default(AiProfile.DEFAULT_PATH)
 		command_ai_enemy.profile = AiProfile.load_or_default(AiProfile.ENEMY_PATH)
 	log_profile_wiring()
+	# 敌方镜像经济：初始点与收入速率来自敌方档案 —— PvE 难度分档就是改这几个值。
+	# buy_period / buy_threshold 在 _ai_requisition_step 里按次读取，这里只传经济速率类参数。
+	var foe_profile: RefCounted = command_ai_enemy.profile
+	enemy_deployment = Deployment.new(
+		float(enemy_deployment_override.get("initial", foe_profile.get_value("eco_initial"))),
+		Deployment.DEFAULT_DECK_VALUE,
+		float(enemy_deployment_override.get("rate", foe_profile.get_value("eco_base_rate"))),
+		foe_profile.get_value("eco_sector_rate"))
 
 
 ## 把「训练产物到底生效了什么」打到日志里。
@@ -547,6 +604,11 @@ func _build_distant_mountains() -> void:
 
 
 func _build_ground_forces() -> void:
+	# 断箭式遭遇战：跳过完整剧本大军，改为「敌军紧凑守备 + 玩家卡组购兵」。
+	# 我方一个单位都不预置 —— 初始 1200 部署点就是玩家的全部启动资本。
+	if skirmish:
+		_build_skirmish_forces()
+		return
 	# 2500 余个独立单位，每个都要建节点、模型与选择环。整段按公司 / 班 / 区分批让帧。
 	# Three squads per platoon, three platoons per company, eight independent soldiers per squad.
 	for side in 1:
@@ -673,8 +735,11 @@ func _spawn_individual(p: Vector3, allied: bool, kind: String, company: int, pla
 		for part_name in ["TankRig/Chassis","TankRig/Tracks","TankRig/Turret"]:
 			var part: Node3D=model.get_node_or_null(part_name)
 			if part: _merge_static_parts(part)
-	elif not kind in Models.INFANTRY:
+	elif not kind in Models.INFANTRY and kind != "helicopter":
 		_merge_static_parts(model)
+	if kind == "helicopter":
+		# 旋翼（Rotor 枢轴）要运行时旋转，不能并进静态网格；同时计数供原生内核门控。
+		helicopter_count += 1
 	var ring := MeshInstance3D.new()
 	var mesh := TorusMesh.new()
 	mesh.inner_radius=25 if kind=="tank" else 5.5
@@ -699,6 +764,8 @@ func _spawn_individual(p: Vector3, allied: bool, kind: String, company: int, pla
 		squads[id].throttle=0.0
 		squads[id].flight_pitch=0.0
 		squads[id].bank=0.0
+		# 我方固定翼一律进出击机群（剧本开局机 + 遭遇战购入机同口径）。
+		if allied: air_wing.register(id)
 
 
 func _spawn_squad(p: Vector3, allied: bool, kind: String, company: int) -> void:
@@ -1084,7 +1151,7 @@ func _build_navigation() -> void:
 			_refresh_cell(Vector2i(x, z))
 		await _slice(float(z + 1), float(navigation.region.size.y), "导航网格")
 	for u in squads:
-		if u.kind=="attack_plane": continue
+		if u.kind in AIR_DOMAIN: continue
 		var c := _nearest_open(cell_at(u.node.position))
 		var p: Vector2 = navigation.get_point_position(c)
 		if navigation.is_point_solid(cell_at(u.node.position)):
@@ -1186,7 +1253,7 @@ func _nearest_open_snap(c: Vector2i) -> Dictionary:
 
 
 func route(u: Dictionary,destination: Vector3) -> bool:
-	if u.kind=="attack_plane":
+	if u.kind in AIR_DOMAIN:
 		u.path=PackedVector3Array([destination])
 		u.waypoint=0
 		return true
@@ -1718,6 +1785,7 @@ func _sim_tick(dt: float, stamp: int) -> int:
 	_defer_visibility=true
 	_visibility_new=0
 	_step_support(dt)
+	air_wing.step(dt)
 	_leader_timer+=dt
 	if _leader_timer>1.5:
 		_leader_timer=0
@@ -1852,7 +1920,9 @@ func _move_units(delta: float) -> void:
 	# 原生移动扫描内核独占整段循环（tier 门控 / 守卫扫描 / 到站 / 队列 / 轻量档积分
 	# 全部在 C++ 里），只有全频单位逐单位回到 GDScript。探测失败自动整体回退，
 	# 游戏照常能玩，最多是慢一些 —— 理由同武器内核。
-	if use_native_move and _move_kernel_ready():
+	# 直升机例外：内核的 flight 分类只认 attack_plane（perf_kernels.cpp 硬编码），
+	# 有直升机在场时走脚本实现（卡组上限 3 架，代价可忽略）。
+	if use_native_move and _move_kernel_ready() and helicopter_count == 0:
 		_move_units_native(delta,lod_active)
 	else:
 		_move_units_script(delta,lod_active)
@@ -1888,6 +1958,9 @@ func _move_units_script(delta: float,lod_active: bool) -> void:
 		var kind: String=u.kind
 		if kind=="attack_plane":
 			Flight.autopilot(self,u,udt)
+			continue
+		if kind=="helicopter":
+			Flight.helicopter(self,u,udt)
 			continue
 		u.moved=false
 		# node 延后到真正用到它的地方再取：它只在移动块里被读写，
@@ -2163,7 +2236,7 @@ func _move_full_unit(id: int,u: Dictionary,udt: float) -> void:
 		if u.get("ai_retreat",false): u.resting=true; u.hold=true; u.state="撤退休整"
 
 func _ground_unit(u: Dictionary,delta: float) -> void:
-	if u.kind=="attack_plane": return
+	if u.kind in AIR_DOMAIN: return
 	var node: Node3D=u.node
 	var forward: Vector3=u.heading
 	forward.y=0
@@ -2250,8 +2323,35 @@ func line_of_sight(a: Vector3,b: Vector3) -> bool:
 	var key:=hash([a.snapped(Vector3.ONE*12),b.snapped(Vector3.ONE*12)])
 	if _sight_cache.has(key): return _sight_cache[key]
 	var clear:=_trace_sight(a,b)
+	if clear and not smoke_screens.is_empty():
+		clear=not _smoke_blocks(a,b)
 	_sight_cache[key]=clear
 	return clear
+
+
+## 2D 线段-圆相交（烟幕按垂直圆柱处理，高度全程遮挡）。
+func _smoke_blocks(a: Vector3,b: Vector3) -> bool:
+	var ax:=Vector2(a.x,a.z)
+	var bx:=Vector2(b.x,b.z)
+	var ab:=bx-ax
+	var ab2:=ab.length_squared()
+	for s in smoke_screens:
+		var c:=Vector2(float(s.pos.x),float(s.pos.z))
+		var r2:=float(s.radius)*float(s.radius)
+		if ab2<=0.0001:
+			if (ax-c).length_squared()<=r2: return true
+			continue
+		var f:=ax-c
+		var bb:=2.0*f.dot(ab)
+		var cc:=f.dot(f)-r2
+		var disc:=bb*bb-4.0*ab2*cc
+		if disc<0.0: continue
+		var sq:=sqrt(disc)
+		var t1:=(-bb-sq)/(2.0*ab2)
+		var t2:=(-bb+sq)/(2.0*ab2)
+		if (t1>=0.0 and t1<=1.0) or (t2>=0.0 and t2<=1.0) or (t1<0.0 and t2>1.0):
+			return true
+	return false
 
 
 func _trace_sight(a: Vector3,b: Vector3) -> bool:
@@ -2450,9 +2550,12 @@ func _combat_step(dt: float, start:=0, count:=-1) -> void:
 				var enemy: Dictionary=squads[id]
 				if not enemy.alive or enemy.allied==u.allied: continue
 				var distance:=_flat_distance(u.node.position,enemy.node.position)
-				if distance<nearest and _can_fire_at(u,enemy):
+				# 防空优先对空（断箭式）：同等距离先打天上的一半程（0.25×计分），
+				# 步枪机枪本来就打不着空中目标（armor_factor 对空规则），无需在此过滤。
+				var score:=distance*0.25 if u.kind=="aa" and Ammo.is_air(str(enemy.kind)) else distance
+				if score<nearest and _can_fire_at(u,enemy):
 					best=id
-					nearest=distance
+					nearest=score
 			if best<0 and ordered_target>=0:
 				u.state="等待射界 · 近敌警戒"
 				continue
@@ -3100,6 +3203,13 @@ func _hit_unit(u: Dictionary, damage: float, suppression: float) -> void:
 		u.state="受袭还击 · 保留行军目标"
 	if u.hp <= 0:
 		u.alive = false
+		if u.kind == "helicopter":
+			helicopter_count -= 1
+		# 部署价值回收：击毁的单位把「已部署价值」退回其阵营的经济池，收入随之恢复
+		#（《断箭》里歼灭战同时也是经济战）。初始编制没记 deployment_cost，默认 0 不参与。
+		if u.get("deployment_cost", 0.0) > 0.0:
+			(deployment if u.allied else enemy_deployment).refund_deployed(u.deployment_cost)
+			u.deployment_cost = 0.0
 		# 原生存储接管了 `alive` 的读取（武器扫描靠它跳过阵亡单位），阵亡必须同步 ——
 		# 漏掉的话阵亡单位还能继续开火。这里本来就要 `squads.find(u)` 去清选中集，
 		# 复用同一个 id，不额外付代价。
@@ -3209,9 +3319,17 @@ func _update_intelligence(start:=0,count:=-1) -> void:
 
 func _update_objectives(dt: float) -> void:
 	economy.step(dt)
+	# 断箭式部署点经济：收入按「占区数 × 衰减系数」持续结算，敌我两侧同步推进。
+	deployment.step(dt)
+	enemy_deployment.step(dt)
+	_ai_requisition_step(dt)
 	# 军事目标 = 不带 resource 的那些。资源据点的占领进度与归属由 economy.step()
 	# 按自己的三态 side 维护，这里不能再推一遍 —— 旧版用 for i in 3 靠"前三个"
 	# 来隐含表达这件事，而对称场景会在末尾追加镜像目标，索引不再等于身份。
+	# 占区数供部署点经济结算持续收入；敌方口径取「非我方且无争夺」（本场景
+	# 军事目标开局全在敌占一侧，与玩家逐步夺取的节奏对称）。
+	var ally_sectors:=0
+	var foe_sectors:=0
 	for i in objectives.size():
 		var o: Dictionary=objectives[i]
 		if o.has("resource"): continue
@@ -3273,11 +3391,14 @@ func _update_objectives(dt: float) -> void:
 %s"%[o.name,int(o.progress),"争夺中：先清除守军" if o.contested else "已占领" if o.owner else "步兵进入165米占领圈",benefit]
 		if o.owner and not o.rewarded and capturable:
 			o.rewarded=true
-			support_points=minf(200,support_points+35)
-			notice="已占领"+o.name+" · "+benefit+" · 获得35支援点"
-		# 持续支援点收入：与旧版一致 —— 观察哨与桥头堡给，司令部不给。
+			deployment.on_capture()
+			notice="已占领"+o.name+" · "+benefit+" · 部署点 +"+str(int(Deployment.DEFAULT_CAPTURE_BONUS))
+		# 占区持续收入：司令部不计（与旧版涓流口径一致），实际数值由
+		# deployment.income_rate() 统一结算，这里只维护占区计数。
 		if o.owner and capturable and str(o.get("role","")) != "hq":
-			support_points=minf(200,support_points+dt*0.5)
+			ally_sectors+=1
+		elif capturable and not o.owner and not o.contested:
+			foe_sectors+=1
 		if str(o.get("role","")) == "bridge" and o.owner and not o.contested:
 			# 原来这里每 0.25 秒全量扫 2500 个单位一次。桥头补给只可能是附近的人，
 			# 走 250 米格子邻域即可，行为等价（仍按真实距离过滤）。
@@ -3294,13 +3415,213 @@ func _update_objectives(dt: float) -> void:
 		# obj_ally_hq 恒为 −1，这一行永远不会赋值，foe_capture_seconds 恒为 0。
 		if i==obj_ally_hq: foe_capture_seconds=foe_progress
 	mission_stage=2 if (obj_bridge>=0 and objectives[obj_bridge].owner) else 1 if (obj_watch>=0 and objectives[obj_watch].owner) else 0
-	if losses>=allied_initial: outcome="作战失败 · 进攻部队已失去战斗力"
+	deployment.set_sectors_held(ally_sectors)
+	enemy_deployment.set_sectors_held(foe_sectors)
+	if skirmish:
+		victory_points = minf(VICTORY_THRESHOLD, victory_points + ally_sectors * VICTORY_RATE_PER_SECTOR * dt)
+		victory_points_foe = minf(VICTORY_THRESHOLD, victory_points_foe + foe_sectors * VICTORY_RATE_PER_SECTOR * dt)
+		_evaluate_skirmish_outcome()
+	# 剧本模式的歼灭判定；遭遇战开局我方 0 单位（全靠购兵），歼灭判定由
+	# Phase 4 的「战力枯竭」规则接管（部署点见底 + 无可购单位 + 无存活战力）。
+	if not skirmish and losses>=allied_initial: outcome="作战失败 · 进攻部队已失去战斗力"
 	elif capture_seconds>=30: outcome="作战胜利 · 指挥旗已夺取"
 	elif training_symmetric_scenario and foe_capture_seconds>=30: outcome="作战失败 · 后方司令部失守"
 	if outcome!="":
 		notice=outcome
 		flush_reports(true)
 		log_event(outcome)
+
+
+## 遭遇战难度 → 敌方镜像经济参数（初始点/基础收入）。PvE 难度分档就靠这张表，
+## 不碰对称训练评分（AI_TRAINING_REPORT：那个被座位支配）。
+const SKIRMISH_DIFFICULTY := {
+	"简单": {"initial": 500.0, "rate": 4.0},
+	"标准": {"initial": 1200.0, "rate": 8.0},
+	"困难": {"initial": 2000.0, "rate": 14.0},
+}
+
+
+## 消费组卡器配置（GameManager.pending_skirmish）。读后即清，重启战斗不复活旧配置。
+func _consume_pending_skirmish() -> void:
+	if GameManager == null or GameManager.pending_skirmish.is_empty():
+		return
+	var config: Dictionary = GameManager.pending_skirmish
+	GameManager.pending_skirmish = {}
+	var deck: Dictionary = Dictionary(config.get("deck", {})).get("cards", {})
+	if deck.is_empty():
+		return
+	skirmish = true
+	skirmish_deck = deck.duplicate(true)
+	var difficulty := str(config.get("difficulty", "标准"))
+	if not SKIRMISH_DIFFICULTY.has(difficulty):
+		difficulty = "标准"
+	var preset: Dictionary = SKIRMISH_DIFFICULTY[difficulty]
+	enemy_deployment_override = preset
+	print("[遭遇战] 卡组 %s · %d 种单位 · 难度 %s" % [str(Dictionary(config.get("deck", {})).get("name", "?")), deck.size(), difficulty])
+	notice = "遭遇战开始 · 部署点 %.0f：左上「指挥面板」→ 基地征调，从卡组买兵" % deployment.points
+
+
+## 遭遇战敌军守备：三个军事目标 + 东部资源据点的紧凑驻军，外加一支小机动队。
+## 总价值约 1200 点（与玩家启动资本对等）；敌方镜像经济会随时间补充。
+## 位置与 _build_objectives / economy.SITES 的据点坐标一一对应（那里是硬编码的，这里同样）。
+func _build_skirmish_forces() -> void:
+	var garrison: Array = [
+		# 北岭观察哨（530, -1100）
+		{"p": Vector2(530, -1100), "kinds": ["rifle", "rifle", "rifle", "mg", "antitank"]},
+		# 南桥据点（330, 430）
+		{"p": Vector2(330, 430), "kinds": ["rifle", "rifle", "rifle", "mg", "antitank"]},
+		# 敌方后方司令部（HEADQUARTERS）
+		{"p": HEADQUARTERS, "kinds": ["rifle", "rifle", "rifle", "rifle", "mg", "antitank", "tank", "aa", "supply"]},
+		# 东部军用机场（4400, -2470）
+		{"p": Vector2(4400, -2470), "kinds": ["rifle", "rifle", "repair"]},
+		# 东北农庄（3600, -3700）
+		{"p": Vector2(3600, -3700), "kinds": ["rifle", "rifle"]},
+		# 东部弹药库（4300, 400）
+		{"p": Vector2(4300, 400), "kinds": ["rifle", "rifle", "mg"]},
+		# 中部机动队（弹药库与司令部之间）
+		{"p": Vector2(5000, 200), "kinds": ["recon", "light_tank"]},
+	]
+	for site in garrison:
+		var center := Vector3(site.p.x, 0, site.p.y)
+		for i in site.kinds.size():
+			var offset := Vector3((i % 3) * 40.0 - 40.0, 0, (i / 3) * 45.0 - 30.0)
+			var p := center + offset
+			p.y = surface_height(p.x, p.z)
+			_spawn_individual(p, false, site.kinds[i], 5, 3, -1, 0)
+			squads.back().sector = sector_of_z(p.z)
+		await _slice(0.0, 0.0, "遭遇战守备")
+
+
+## 遭遇战胜负评估（每模拟步调用）：胜利点达标 / 歼灭 / 战力枯竭三路判定。
+func _evaluate_skirmish_outcome() -> void:
+	if outcome != "":
+		return
+	if victory_points >= VICTORY_THRESHOLD:
+		outcome = "作战胜利 · 胜利点达标（%d）" % int(victory_points)
+		_report_skirmish_result(true)
+		return
+	if victory_points_foe >= VICTORY_THRESHOLD:
+		outcome = "作战失败 · 敌军胜利点达标"
+		_report_skirmish_result(false)
+		return
+	var allies_alive := 0
+	var foes_alive := 0
+	for u in squads:
+		if not u.alive: continue
+		if u.allied: allies_alive += 1
+		else: foes_alive += 1
+	if foes_alive == 0:
+		outcome = "作战胜利 · 敌军全军覆没"
+		_report_skirmish_result(true)
+		return
+	if allies_alive == 0 and not _can_still_field_units():
+		outcome = "作战失败 · 战力枯竭（无存活单位且买不起任何增援）"
+		_report_skirmish_result(false)
+
+
+## 还能不能翻盘：有卡组余量且买得起其中最便宜的一种。
+func _can_still_field_units() -> bool:
+	for kind in skirmish_deck:
+		if int(skirmish_deck[kind]) > 0 and deployment.points >= purchase_cost(str(kind)):
+			return true
+	return false
+
+
+## 遭遇战结算：回写军衔/经验（report_battle_result 落盘）。验收把它关掉 ——
+## headless 跑的是真机 user:// 存档，不能被测试污染。
+var skirmish_report := true
+
+
+func _report_skirmish_result(victory: bool) -> void:
+	if _skirmish_reported or not skirmish_report:
+		return
+	_skirmish_reported = true
+	# 评级按战损比：买得越多、死得越少 → 评级越高
+	var loss_ratio := float(losses) / maxf(1.0, float(allied_initial))
+	var rating := "F"
+	if victory:
+		rating = "S" if loss_ratio <= 0.25 else "A" if loss_ratio <= 0.5 else "B"
+	else:
+		rating = "C" if deployment.points >= 300.0 else "F"
+	var result: Dictionary = GameManager.report_battle_result(victory, rating, kills, losses)
+	print("[遭遇战结算] %s · 评级 %s · 声望 %+d" % [outcome, rating, int(result.get("rep_gained", 0))])
+
+
+## 机场锚点（直升机整备 / 固定翼返航）：西/东军用机场，取自经济据点表。
+func airfield(allied: bool) -> Vector3:
+	for site in economy.sites():
+		if site.resource == "base" and site.side == (1 if allied else -1):
+			return Vector3(site.p.x, 0, site.p.y)
+	return Vector3(-4400, 0, -2470) if allied else Vector3(4400, 0, -2470)
+
+
+## 购买菜单口径：遭遇战 = 卡组内还有余量的单位；剧本模式 = 旧基地征调四件套。
+func purchase_roster() -> Array:
+	if skirmish:
+		var roster: Array = []
+		for kind in skirmish_deck:
+			if int(skirmish_deck[kind]) > 0:
+				roster.append(str(kind))
+		return roster
+	return Deployment.POINT_COSTS.keys()
+
+
+## 购兵单价：遭遇战走单位目录（data/unit_categories.json），剧本模式走 Phase 1 价目。
+func purchase_cost(kind: String) -> float:
+	if skirmish:
+		return Deck.cost_of(kind)
+	return float(Deployment.POINT_COSTS.get(kind, 0.0))
+
+
+## 购兵统一入口：spawn + 编制登记 + 部署价值记账。玩家征调（sector_economy.requisition）
+## 与敌方 AI 镜像购兵都走这里 —— 「购买单位进场」的账只有一本，敌我同规。
+## 返回新单位的 squads 下标。
+func _deploy_purchased_unit(kind: String, allied: bool, p: Vector3) -> int:
+	_spawn_individual(p, allied, kind, 5, 3, -1, 0)
+	var id := squads.size() - 1
+	var cost := purchase_cost(kind)
+	squads[id].deployment_cost = cost
+	squads[id].sector = sector_of_z(p.z)
+	if allied: allied_initial += 1
+	(deployment if allied else enemy_deployment).commit_deployed(cost)
+	soldier_lod.multimesh.instance_count = squads.size()
+	_rebuild_unit_bins()
+	_update_soldier_lod()
+	return id
+
+
+## 敌方镜像经济的购兵决策：节流周期与出手门槛全部来自敌方档案（ai_profile_enemy.json）。
+## 生成点在敌方军用机场；敌方指挥 AI 的下个对账周期（约 6 秒）会自动收编新单位，
+## 所以这里不需要（也不应该）替 AI 做战术分配。
+func _ai_requisition_step(dt: float) -> void:
+	if not ai_economy_buys or enemy_baseline_ai or outcome != "":
+		return
+	_ai_buy_timer -= dt
+	if _ai_buy_timer > 0.0:
+		return
+	var profile: RefCounted = command_ai_enemy.profile
+	_ai_buy_timer = profile.get_value("eco_buy_period")
+	var kinds: Array = Deployment.POINT_COSTS.keys()
+	var kind: String = kinds[rng.randi_range(0, kinds.size() - 1)]
+	var cost := float(Deployment.POINT_COSTS[kind])
+	if enemy_deployment.points < cost * profile.get_value("eco_buy_threshold"):
+		return
+	if squads.size() >= 2700:
+		return
+	var base := Vector3.ZERO
+	for site in economy.sites():
+		if site.resource == "base" and site.side == -1:
+			base = Vector3(site.p.x, 0, site.p.y)
+			break
+	# 偏向西侧（图内），避免生成点落在地图边缘外。
+	_deploy_purchased_unit(kind, false, base + Vector3(-180, 0, 230 + rng.randf_range(0, 120)))
+	enemy_deployment.spend(cost)
+	log_event("敌方增援进场：" + SPECS[kind].name)
+
+
+## 旧支援表的标价折算成部署点后的实际花费。HUD 与本脚本共用，保证口径一致。
+func support_cost(kind: String) -> float:
+	return float(SUPPORT[kind].cost) * Deployment.SUPPORT_COST_SCALE
 
 
 func select_company(company: int,append:=false) -> void:
@@ -4306,7 +4627,8 @@ const SUPPORT={
  "bunker":{"name":"构筑地堡","cost":20,"cooldown":12},
  "mines":{"name":"布设雷场","cost":12,"cooldown":8},
  "wire":{"name":"布设铁丝网","cost":8,"cooldown":5},
- "hedgehog":{"name":"反坦克障碍","cost":10,"cooldown":6}
+ "hedgehog":{"name":"反坦克障碍","cost":10,"cooldown":6},
+ "smoke":{"name":"烟雾掩护","cost":6,"cooldown":12}
 }
 func arm_support(kind: String) -> void:
 	if not SUPPORT.has(kind): return
@@ -4355,9 +4677,26 @@ func execute_support(point: Vector3, kind_override := "", crew_override: Array =
 			log_event("%s：%d个炮兵单位实施区域压制" % [ai_source if ai_source!="" else "司令部",count])
 		support_markers.append({"kind":kind,"target":point,"expires":elapsed+10})
 		return count>0
+	# 断箭式遭遇战：固定翼"支援"改由已购攻击机执行（出击制）—— 不花部署点、
+	# 不再放装饰航线。飞机本身是花部署点买的资产，整备冷却是天然节奏阀。
+	if skirmish and kind in ["fighter","attack_plane","bomber"]:
+		var pilot: int = air_wing.sortie(point)
+		if pilot < 0:
+			if from_player: notice="无可出击的固定翼（需先购入攻击机并等整备完成）"
+			return false
+		if from_player:
+			notice=SUPPORT[kind].name+"已出击"
+			support_target_mode=""
+		else:
+			log_event("司令部：固定翼已进入目标区")
+		support_markers.append({"kind":kind,"target":point,"expires":elapsed+12})
+		return true
 	var spec: Dictionary=SUPPORT[kind]
-	if support_points<spec.cost or elapsed<float(support_cooldowns.get(kind,0)):
-		if from_player: notice="支援点不足或尚在冷却"
+	# 旧支援表按「支援点」标价，现在折算成部署点（×SUPPORT_COST_SCALE），
+	# 与购兵共用一个池子 —— 这是断箭式经济统一的代价侧。
+	var support_kind_cost := float(spec.cost) * Deployment.SUPPORT_COST_SCALE
+	if not deployment.can_afford(support_kind_cost) or elapsed<float(support_cooldowns.get(kind,0)):
+		if from_player: notice="部署点不足或尚在冷却"
 		return false
 	if kind in ["sandbags","trench","bunker","mines","wire","hedgehog"]:
 		var nearby:=false
@@ -4375,6 +4714,11 @@ func execute_support(point: Vector3, kind_override := "", crew_override: Array =
 		_field_works_changed(); field_works.append({"kind":kind,"node":model,"pos":point,"ttl":600.0,"used":false})
 		physical_cover.fort(model,kind)
 		_refresh_cover_navigation(point)
+	elif kind=="smoke":
+		# 烟幕：登记遮蔽圆柱 + 立即失效视线缓存；视觉由 _step_support 周期性补烟。
+		smoke_screens.append({"pos":Vector2(point.x,point.z),"radius":170.0,"ttl":45.0,"puff_timer":0.0})
+		_sight_cache.clear()
+		fx.smoke_screen(point+Vector3.UP*22,170.0)
 	else:
 		if support_flights.size()>=3:
 			if from_player: notice="空中支援航线繁忙"
@@ -4386,7 +4730,7 @@ func execute_support(point: Vector3, kind_override := "", crew_override: Array =
 		if kind=="uav":
 			recon_until=elapsed+45
 			recon_center=point
-	support_points-=spec.cost
+	deployment.spend(support_kind_cost)
 	support_cooldowns[kind]=elapsed+spec.cooldown
 	support_markers.append({"kind":kind,"target":point,"expires":elapsed+12})
 	if from_player:
@@ -4398,6 +4742,18 @@ func execute_support(point: Vector3, kind_override := "", crew_override: Array =
 
 
 func _step_support(dt: float) -> void:
+	# 烟幕寿命与补烟：粒子寿命只有几秒，靠周期补发撑满整段遮蔽时间。
+	for i in range(smoke_screens.size()-1,-1,-1):
+		var s: Dictionary=smoke_screens[i]
+		s.ttl=float(s.ttl)-dt
+		if s.ttl<=0.0:
+			smoke_screens.remove_at(i)
+			_sight_cache.clear()
+			continue
+		s.puff_timer=float(s.puff_timer)-dt
+		if s.puff_timer<=0.0:
+			s.puff_timer=4.0
+			fx.smoke_screen(Vector3(float(s.pos.x),surface_height(float(s.pos.x),float(s.pos.z))+22.0,float(s.pos.y)),float(s.radius))
 	for index in range(support_markers.size()-1,-1,-1):
 		if support_markers[index].expires<elapsed: support_markers.remove_at(index)
 	for i in range(support_flights.size()-1,-1,-1):
@@ -4535,6 +4891,11 @@ func _pick_objective(screen: Vector2) -> int:
 
 
 func _reorganize_allies() -> void:
+	# 遭遇战开局我方零单位（全靠购兵）：没有可整编的编制，而专组分队的
+	# select→save_task_group 在空选择下不追加分组，task_groups[-1] 会越界 —— 跳过。
+	if skirmish:
+		selected.clear()
+		return
 	# Modern combined-arms inspired, reduced game formation, not a national TO&E.
 	for org in organizations:
 		if org.company>=5: continue
